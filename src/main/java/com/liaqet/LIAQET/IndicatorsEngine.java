@@ -183,4 +183,54 @@ public class IndicatorsEngine {
 
         return new MfiResult(mfi[current], divType);
     }
+
+    /**
+     * Квантовый агрегатор: собирает список дневных свечей в недельные.
+     * Решает проблему отсутствия поддержки недельных интервалов в T-Invest API.
+     */
+    public static List<Candle> aggregateDaysToWeeks(List<Candle> dayCandles) {
+        List<Candle> weekCandles = new java.util.ArrayList<>();
+        if (dayCandles == null || dayCandles.isEmpty()) return weekCandles;
+
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        List<Candle> currentWeekGroup = new java.util.ArrayList<>();
+        int currentWeekOfYear = -1;
+
+        for (Candle day : dayCandles) {
+            // Извлекаем дату свечи
+            cal.setTime(java.util.Date.from(day.time()));
+            int week = cal.get(java.util.Calendar.WEEK_OF_YEAR);
+            int year = cal.get(java.util.Calendar.YEAR);
+            int weekKey = year * 100 + week; // Уникальный ключ недели
+
+            if (currentWeekOfYear != -1 && weekKey != currentWeekOfYear) {
+                // Неделя завершилась — собираем свечу
+                weekCandles.add(combineCandlesToOne(currentWeekGroup));
+                currentWeekGroup.clear();
+            }
+
+            currentWeekOfYear = weekKey;
+            currentWeekGroup.add(day);
+        }
+
+        // Не забываем собрать последнюю (текущую незавершённую) неделю
+        if (!currentWeekGroup.isEmpty()) {
+            weekCandles.add(combineCandlesToOne(currentWeekGroup));
+        }
+
+        return weekCandles;
+    }
+
+    private static Candle combineCandlesToOne(List<Candle> group) {
+        double open = group.get(0).open();
+        double close = group.get(group.size() - 1).close();
+        double high = group.stream().mapToDouble(Candle::high).max().orElse(open);
+        double low = group.stream().mapToDouble(Candle::low).min().orElse(open);
+        long volume = group.stream().mapToLong(Candle::volume).sum();
+        java.time.Instant time = group.get(0).time(); // Время начала недели
+
+        return new Candle(time, open, high, low, close, volume);
+    }
+
+
 }

@@ -16,5 +16,11 @@
     "ticker": "SOZ6",
     "name": "SIBN-12.26 Газпром нефть",
     "type": "futures"
+  },
+  {
+    "uid": "463acd75-3409-41ca-93f0-b3c24eed9b20",
+    "ticker": "NRV6",
+    "name": "NGM-10.26 Природный газ (микро)",
+    "type": "futures"
   }
 ]

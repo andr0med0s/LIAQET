@@ -22,6 +22,8 @@ public class MainApp extends Application {
     private TextField tickerInput;
     private Button favBtn;
 
+    private ComboBox<String> aiModelCombo;
+
     // Списки Избранного
     private ListView<InstrumentItem> favListView;
     private ObservableList<InstrumentItem> favObservableList;
@@ -31,6 +33,8 @@ public class MainApp extends Application {
     private ObservableList<InstrumentItem> searchObservableList;
 
     private KiraUiController controller;
+
+    private int currentEmaPeriod = 50; // По умолчанию используем EMA 50
 
     @Override
     public void start(Stage primaryStage) {
@@ -95,9 +99,30 @@ public class MainApp extends Application {
         buildTableHeaders();
         clearTableRows();
 
+        ToggleButton emaToggleBtn = new ToggleButton("EMA 50");
+        emaToggleBtn.setStyle("-fx-background-color: #1f5326; -fx-text-fill: #9effa6; -fx-font-weight: bold;");
+
+        emaToggleBtn.selectedProperty().addListener((observable, oldValue, newValue) -> {
+            if (newValue) {
+                currentEmaPeriod = 200;
+                emaToggleBtn.setText("EMA 200");
+                emaToggleBtn.setStyle("-fx-background-color: #531f1f; -fx-text-fill: #ff9e9e; -fx-font-weight: bold;");
+            } else {
+                currentEmaPeriod = 50;
+                emaToggleBtn.setText("EMA 50");
+                emaToggleBtn.setStyle("-fx-background-color: #1f5326; -fx-text-fill: #9effa6; -fx-font-weight: bold;");
+            }
+            // Мгновенно перерисовываем таблицу с новым периодом скользящей средней без лагов!
+            refreshUiDisplay();
+        });
+
+
         // Сборка верхней панели управления
         HBox topBar = TerminalViewBuilder.buildTopBar(tickerInput, tfGroupCombo, refreshBtn, favBtn, aiBtn);
         topBar.getChildren().add(4, searchBtn);
+
+        topBar.getChildren().add(emaToggleBtn); // Добавляем переключатель EMA в верхний тулбар
+
 
         // Сборка центральной панели
         VBox centerLayout = new VBox(12);
@@ -126,13 +151,39 @@ public class MainApp extends Application {
         rightLayout.setPrefWidth(480);
         rightLayout.setStyle("-fx-background-color: #161b22; -fx-border-color: #30363d; -fx-border-width: 0 0 0 1;");
 
+        // ИНИЦИАЛИЗАЦИЯ И СТИЛИЗАЦИЯ СЕЛЕКТОРА МОДЕЛЕЙ ИИ (Назначение глобального поля класса)
+        aiModelCombo = new ComboBox<>();
+        aiModelCombo.setMaxWidth(Double.MAX_VALUE);
+        aiModelCombo.setStyle("-fx-background-color: #0d1117; -fx-text-fill: #ffffff; -fx-border-color: #30363d; -fx-font-weight: bold;");
+
+        Label aiModelLabel = new Label("Активная нейросеть ядра:");
+        aiModelLabel.setStyle("-fx-text-fill: #8b949e; -fx-font-size: 11px;");
+
         Label aiQuestionHeader = new Label("1. ВВОД ВОПРОСА ИЛИ ЗАДАНИЯ ДЛЯ ИИ");
         aiQuestionHeader.setStyle("-fx-text-fill: #58a6ff; -fx-font-size: 12px; -fx-font-weight: bold;");
 
-        Label aiResponseHeader = new Label("2. КВАНТОВЫЙ ВЕРДИКТ НЕЙРОСЕТИ (HERMES)");
+        Label aiResponseHeader = new Label("2. КВАНТОВЫЙ ВЕРДИКТ НЕЙРОСЕТИ");
         aiResponseHeader.setStyle("-fx-text-fill: #ff5858; -fx-font-size: 12px; -fx-font-weight: bold;");
 
-        rightLayout.getChildren().addAll(aiQuestionHeader, aiQuestionArea, new Separator(), aiResponseHeader, aiResponseArea);
+// Слушатель смены модели: меняет заголовок на лету!
+        aiModelCombo.valueProperty().addListener((obs, oldModel, newModel) -> {
+            if (newModel != null) {
+                // Отрезаем лишние пути, если имя модели слишком длинное
+                String shortName = newModel.contains("/") ? newModel.substring(newModel.lastIndexOf("/") + 1) : newModel;
+                // Убираем расширения файлов типа .gguf для красоты
+                shortName = shortName.replace(".gguf", "").toUpperCase();
+                aiResponseHeader.setText("2. КВАНТОВЫЙ ВЕРДИКТ СИСТЕМЫ (" + shortName + ")");
+            }
+        });
+
+
+        // Вставляем выпадающий список в стек компонентов правой панели
+        rightLayout.getChildren().addAll(
+                aiModelLabel, aiModelCombo, new Separator(),
+                aiQuestionHeader, aiQuestionArea, new Separator(),
+                aiResponseHeader, aiResponseArea
+        );
+
 
         mainLayout.setTop(topBar);
         mainLayout.setCenter(centerLayout);
@@ -169,12 +220,17 @@ public class MainApp extends Application {
                 controller.selectAssetForAnalysis(newVal, tickerInput, aiResponseArea);
             }
         });
-
-        aiBtn.setOnAction(e -> controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiQuestionArea, aiResponseArea));
+        // КВАНТОВЫЙ ПЕРЕХВАТ: Явно вытаскиваем ссылку на ComboBox для лямбда-потока кнопки
+        final ComboBox<String> finalAiModelCombo = this.aiModelCombo;
+        aiBtn.setOnAction(e -> controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, finalAiModelCombo, aiQuestionArea, aiResponseArea));
 
         Scene scene = new Scene(mainLayout, 1180, 750);
         primaryStage.setTitle("LIAQET Evolution Terminal v1.0 [JavaFX Edition]");
         primaryStage.setScene(scene);
+
+        // ДОБАВЛЕНО: Асинхронно опрашиваем LM Studio и выводим модели на экран терминала при запуске!
+        controller.loadAvailableAiModels(aiModelCombo);
+
         primaryStage.show();
 
         controller.handleRefreshAction(controller.getCurrentlySelectedAsset().uid(), aiResponseArea);
@@ -187,41 +243,50 @@ public class MainApp extends Application {
 
     private void refreshUiDisplay() {
         if (controller.getLastCalculatedPackage() == null) return;
+
+        // ИСПРАВЛЕНО: Выводим нормальное человеческое имя и тикер вместо страшного UID!
+        InstrumentItem activeAsset = controller.getCurrentlySelectedAsset();
+        if (activeAsset != null) {
+            assetNameLabel.setText("АКТИВ: " + activeAsset.name() + " [" + activeAsset.ticker() + "]");
+        }
+
         buildTableHeaders();
         String selectedGroup = tfGroupCombo.getValue();
         IndicatorPackage lp = controller.getLastCalculatedPackage();
 
+        // ИСПРАВЛЕНО: Теперь динамически вытаскиваем нужную EMA (50 или 200) в зависимости от положения тоггла
         if (selectedGroup.contains("1 группа")) {
-            tableHeader.setText("АНАЛИТИЧЕСКИЕ ИНДИКАТОРЫ (ИНВЕСТИЦИОННАЯ ГРУППА)");
-            renderGridRow(1, "Неделя (1w)", lp.tfWeek, lp.tfWeekEma, lp.tfWeekMfi);
-            renderGridRow(2, "День (1d)  ", lp.tfDay, lp.tfDayEma, lp.tfDayMfi);
-            renderGridRow(3, "4 Часа (4h) ", lp.tf4h, lp.tf4hEma, lp.tf4hMfi);
+            tableHeader.setText("АНАЛИТИЧЕСКИЕ ИНДИКАТОРЫ (ИНВЕСТИЦИОННАЯ ГРУППА) | Мувинг: EMA " + currentEmaPeriod);
+            renderGridRow(1, "Неделя (1w)", lp.tfWeek, lp.getEmaForTimeframe("WEEK", currentEmaPeriod), lp.tfWeekMfi);
+            renderGridRow(2, "День (1d)  ", lp.tfDay, lp.getEmaForTimeframe("DAY", currentEmaPeriod), lp.tfDayMfi);
+            renderGridRow(3, "4 Часа (4h) ", lp.tf4h, lp.getEmaForTimeframe("4H", currentEmaPeriod), lp.tf4hMfi);
         } else if (selectedGroup.contains("2 группа")) {
-            tableHeader.setText("АНАЛИТИЧЕСКИЕ ИНДИКАТОРЫ (СРЕДНЕСРОЧНАЯ ГРУППА)");
-            renderGridRow(1, "4 Часа (4h) ", lp.tf4h, lp.tf4hEma, lp.tf4hMfi);
-            renderGridRow(2, "1 Час (1h)  ", lp.tf1h, lp.tf1hEma, lp.tf1hMfi);
-            renderGridRow(3, "30 Мин (30m)", lp.tf30m, lp.tf30mEma, lp.tf30mMfi);
+            tableHeader.setText("АНАЛИТИЧЕСКИЕ ИНДИКАТОРЫ (СРЕДНЕСРОЧНАЯ ГРУППА) | Мувинг: EMA " + currentEmaPeriod);
+            renderGridRow(1, "4 Часа (4h) ", lp.tf4h, lp.getEmaForTimeframe("4H", currentEmaPeriod), lp.tf4hMfi);
+            renderGridRow(2, "1 Час (1h)  ", lp.tf1h, lp.getEmaForTimeframe("1H", currentEmaPeriod), lp.tf1hMfi);
+            renderGridRow(3, "30 Мин (30m)", lp.tf30m, lp.getEmaForTimeframe("30M", currentEmaPeriod), lp.tf30mMfi);
         } else {
-            tableHeader.setText("АНАЛИТИЧЕСКИЕ ИНДИКАТОРЫ (СКАЛЬПЕРСКАЯ ГРУППА)");
-            renderGridRow(1, "30 Мин (30m)", lp.tf30m, lp.tf30mEma, lp.tf30mMfi);
-            renderGridRow(2, "15 Мин (15m)", lp.tf15m, lp.tf15mEma, lp.tf15mMfi);
-            renderGridRow(3, "5 Мин (5m)  ", lp.tf5m, lp.tf5mEma, lp.tf5mMfi);
+            tableHeader.setText("АНАЛИТИЧЕСКИЕ ИНДИКАТОРЫ (СКАЛЬПЕРСКАЯ ГРУППА) | Мувинг: EMA " + currentEmaPeriod);
+            renderGridRow(1, "30 Мин (30m)", lp.tf30m, lp.getEmaForTimeframe("30M", currentEmaPeriod), lp.tf30mMfi);
+            renderGridRow(2, "15 Мин (15m)", lp.tf15m, lp.getEmaForTimeframe("15M", currentEmaPeriod), lp.tf15mMfi);
+            renderGridRow(3, "5 Мин (5m)  ", lp.tf5m, lp.getEmaForTimeframe("5M", currentEmaPeriod), lp.tf5mMfi);
         }
     }
 
     private void renderGridRow(int rowIndex, String tfName, StochasticResult stoch, EmaResult ema, MfiResult mfi) {
-        // УМНЫЙ ПЕРЕХВАТ: Если по дальнему фьючерсу брокер вернул 0 свечей (нет ликвидности)
+        // УМНЫЙ ПЕРЕХВАТ: Если по фьючерсу брокер вернул 0 свечей (нет ликвидности)
         if (stoch.isError() || ema.isError() || mfi.isError()) {
             tableGrid.add(TerminalViewBuilder.createCellLabel(tfName, "#ffffff", "#141923"), 0, rowIndex);
             tableGrid.add(TerminalViewBuilder.createCellLabel("—", "#8b949e", "#161b22"), 1, rowIndex);
             tableGrid.add(TerminalViewBuilder.createCellLabel("—", "#8b949e", "#131a26"), 2, rowIndex);
             tableGrid.add(TerminalViewBuilder.createCellLabel("—", "#8b949e", "#1b1418"), 3, rowIndex);
-
-            // Вместо страшной ошибки пишем красивый статус для дальних контрактов
             tableGrid.add(TerminalViewBuilder.createCellLabel("Нет ликвидности", "#ff9e22", "#261f11"), 4, rowIndex);
             return;
         }
+
         tableGrid.add(TerminalViewBuilder.createCellLabel(tfName, "#ffffff", "#141923"), 0, rowIndex);
+
+        // Отрисовка Стохастика
         String stochArrow = "";
         String stochColor = "#ffffff";
         if (stoch.k() > stoch.d() + 0.5) {
@@ -232,35 +297,35 @@ public class MainApp extends Application {
             stochColor = "#ff5858";
         }
         tableGrid.add(TerminalViewBuilder.createCellLabel(String.format("%.1f / %.1f%s", stoch.k(), stoch.d(), stochArrow), stochColor, "#161b22"), 1, rowIndex);
+
+        // Отрисовка MFI v2
         String divText = mfi.divergenceType().equals("BULLISH") ? " [Δ Бычья]" : (mfi.divergenceType().equals("BEARISH") ? " [Δ Медв]" : "");
         String mfiColor = mfi.divergenceType().equals("BULLISH") ? "#00ffff" : (mfi.divergenceType().equals("BEARISH") ? "#ff10ff" : "#b4d7ff");
         tableGrid.add(TerminalViewBuilder.createCellLabel(String.format("MFI:%.0f%s", mfi.value(), divText), mfiColor, "#131a26"), 2, rowIndex);
+
+        // Отрисовка отклонения от EMA
         String sign = ema.distancePercent() >= 0 ? "+" : "";
         String emaTextColor = ema.distancePercent() >= 0 ? "#ff6e6e" : "#00ff96";
         tableGrid.add(TerminalViewBuilder.createCellLabel(String.format("%s%.2f%%", sign, ema.distancePercent()), emaTextColor, "#1b1418"), 3, rowIndex);
-        String strategyText = "Поиск паттерна";
-        String strategyColor = "#8b949e";
-        String strategyBg = "#161b22";
 
-        if (mfi.divergenceType().equals("BULLISH") && ema.distancePercent() < -0.8) {
-            strategyText = "★ СИЛЬНЫЙ BUY"; strategyColor = "#00ff96"; strategyBg = "#11261a";
-        } else if (mfi.divergenceType().equals("BEARISH") && ema.distancePercent() > 0.8) {
-            strategyText = "★ СИЛЬНЫЙ SELL"; strategyColor = "#ff3b3b"; strategyBg = "#2b1414";
-        } else if (stoch.k() <= 20 && ema.distancePercent() < -1.5) {
-            strategyText = "BUY (Скальп)"; strategyColor = "#00c878";
-        } else if (stoch.k() >= 80 && ema.distancePercent() > 1.5) {
-            strategyText = "SELL (Скальп)"; strategyColor = "#c83232";
-        }
-        tableGrid.add(TerminalViewBuilder.createCellLabel(strategyText, strategyColor, strategyBg), 4, rowIndex);
+        // ИСПРАВЛЕНО: Вызываем чистый расчет торгового сигнала из ядра ядра (SignalEngine)
+        SignalEngine.StrategySignal signal = SignalEngine.generateSignal(stoch, ema, mfi);
+        tableGrid.add(TerminalViewBuilder.createCellLabel(signal.text(), signal.textColor(), signal.backgroundColor()), 4, rowIndex);
     }
+
+
     private void buildTableHeaders() {
         tableGrid.getChildren().clear();
         tableGrid.add(TerminalViewBuilder.createCellLabel("Таймфрейм\n(Интервал)", "#00a0ff", "#161b22"), 0, 0);
         tableGrid.add(TerminalViewBuilder.createCellLabel("Stochastic\nLines %K / %D", "#ffffff", "#161b22"), 1, 0);
         tableGrid.add(TerminalViewBuilder.createCellLabel("MFI v2 Дивер\nОсциллятор", "#b4d7ff", "#161b22"), 2, 0);
-        tableGrid.add(TerminalViewBuilder.createCellLabel("до EMA 50\nОтклонение", "#ff6e6e", "#161b22"), 3, 0);
+
+        // ИСПРАВЛЕНО: Динамический заголовок в зависимости от текущего периода EMA
+        tableGrid.add(TerminalViewBuilder.createCellLabel("до EMA " + currentEmaPeriod + "\nОтклонение", "#ff6e6e", "#161b22"), 3, 0);
+
         tableGrid.add(TerminalViewBuilder.createCellLabel("Стратегия\nMean Reversion", "#00ff96", "#161b22"), 4, 0);
     }
+
     private void clearTableRows() {
         for (int row = 1; row <= 3; row++) {
             for (int col = 0; col < 5; col++) {
