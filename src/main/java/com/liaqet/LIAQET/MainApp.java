@@ -35,6 +35,7 @@ public class MainApp extends Application {
     private KiraUiController controller;
 
     private int currentEmaPeriod = 50; // По умолчанию используем EMA 50
+    private String selectedPriorityDirection = "AUTO"; // "AUTO", "LONG" или "SHORT"
 
     @Override
     public void start(Stage primaryStage) {
@@ -167,10 +168,50 @@ public class MainApp extends Application {
         Label aiModelLabel = new Label("Активная нейросеть ядра:");
         aiModelLabel.setStyle("-fx-text-fill: #8b949e; -fx-font-size: 11px;");
 
-        Label aiQuestionHeader = new Label("1. БЫСТРЫЕ КОМАНДЫ И ЗАПРОС КОПАЙЛОТУ");
+        // Заголовок + кнопки выбора приоритетного направления (LONG / SHORT)
+        BorderPane questionHeaderBar = new BorderPane();
+        Label aiQuestionHeader = new Label("1. БЫСТРЫЕ КОМАНДЫ И ЗАПРОС");
         aiQuestionHeader.setStyle("-fx-text-fill: #58a6ff; -fx-font-size: 12px; -fx-font-weight: bold;");
 
-        // Панель быстрых сценариев (чипсы как в AI Copilot)
+        ToggleButton btnLong = new ToggleButton("▲ LONG");
+        ToggleButton btnShort = new ToggleButton("▼ SHORT");
+
+        String neutralToggleStyle = "-fx-background-color: #21262d; -fx-text-fill: #8b949e; -fx-border-color: #30363d; -fx-border-radius: 4; -fx-background-radius: 4; -fx-font-size: 11px; -fx-font-weight: bold; -fx-cursor: hand; -fx-padding: 2 8 2 8;";
+        String activeLongStyle = "-fx-background-color: #1f5326; -fx-text-fill: #00ff96; -fx-border-color: #00ff96; -fx-border-radius: 4; -fx-background-radius: 4; -fx-font-size: 11px; -fx-font-weight: bold; -fx-cursor: hand; -fx-padding: 2 8 2 8;";
+        String activeShortStyle = "-fx-background-color: #531f1f; -fx-text-fill: #ff5858; -fx-border-color: #ff5858; -fx-border-radius: 4; -fx-background-radius: 4; -fx-font-size: 11px; -fx-font-weight: bold; -fx-cursor: hand; -fx-padding: 2 8 2 8;";
+
+        btnLong.setStyle(neutralToggleStyle);
+        btnShort.setStyle(neutralToggleStyle);
+
+        btnLong.setOnAction(e -> {
+            if (btnLong.isSelected()) {
+                btnShort.setSelected(false);
+                btnShort.setStyle(neutralToggleStyle);
+                btnLong.setStyle(activeLongStyle);
+                selectedPriorityDirection = "LONG";
+            } else {
+                btnLong.setStyle(neutralToggleStyle);
+                selectedPriorityDirection = "AUTO";
+            }
+        });
+
+        btnShort.setOnAction(e -> {
+            if (btnShort.isSelected()) {
+                btnLong.setSelected(false);
+                btnLong.setStyle(neutralToggleStyle);
+                btnShort.setStyle(activeShortStyle);
+                selectedPriorityDirection = "SHORT";
+            } else {
+                btnShort.setStyle(neutralToggleStyle);
+                selectedPriorityDirection = "AUTO";
+            }
+        });
+
+        HBox directionBox = new HBox(6, btnLong, btnShort);
+        questionHeaderBar.setLeft(aiQuestionHeader);
+        questionHeaderBar.setRight(directionBox);
+
+        // Панель быстрых сценариев (чипсы AI Copilot)
         FlowPane quickPromptsPane = new FlowPane(6, 6);
         String chipStyle = "-fx-background-color: #21262d; -fx-text-fill: #c9d1d9; -fx-border-color: #30363d; -fx-border-radius: 4; -fx-background-radius: 4; -fx-font-size: 11px; -fx-cursor: hand;";
 
@@ -178,28 +219,28 @@ public class MainApp extends Application {
         btnCheckSetup.setStyle(chipStyle);
         btnCheckSetup.setOnAction(e -> {
             aiQuestionArea.setText("Оцени согласованность трех экранов. Есть ли сейчас перекос от EMA 50/200 и подтверждение по MFI для входа в Mean Reversion?");
-            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, aiQuestionArea, aiResponseArea);
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea);
         });
 
         Button btnFindRisks = new Button("Поиск противоречий");
         btnFindRisks.setStyle(chipStyle);
         btnFindRisks.setOnAction(e -> {
             aiQuestionArea.setText("Найди слабые места и противоречия между старшим трендом (Экран 1) и рабочим сигналом (Экран 2). Что может пойти не так?");
-            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, aiQuestionArea, aiResponseArea);
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea);
         });
 
         Button btnTradePlan = new Button("Уровни и план сделки");
         btnTradePlan.setStyle(chipStyle);
         btnTradePlan.setOnAction(e -> {
-            aiQuestionArea.setText("Опираясь на уровни High/Low канала и EMA, сформулируй триггер для входа, логичный стоп за экстремум и цель возврата к среднему.");
-            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, aiQuestionArea, aiResponseArea);
+            aiQuestionArea.setText("Опираясь на уровни High/Low канала, EMA и ATR, сформулируй триггер для входа, логичный стоп за экстремум и цель возврата к среднему.");
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea);
         });
 
         Button btnPositionReview = new Button("Оценка позиции");
         btnPositionReview.setStyle(chipStyle);
         btnPositionReview.setOnAction(e -> {
             aiQuestionArea.setText("Я уже в позиции по текущему сигналу. Оцени, не исчерпан ли импульс по Стохастику и пора ли переносить стоп в безубыток.");
-            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, aiQuestionArea, aiResponseArea);
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea);
         });
 
         quickPromptsPane.getChildren().addAll(btnCheckSetup, btnFindRisks, btnTradePlan, btnPositionReview);
@@ -216,10 +257,10 @@ public class MainApp extends Application {
             }
         });
 
-        // Вставляем все компоненты в правую панель
+        // Вставляем все компоненты в правую панель (с возвращенной панелью чипсов)
         rightLayout.getChildren().addAll(
                 aiModelLabel, aiModelCombo, new Separator(),
-                aiQuestionHeader, quickPromptsPane, aiQuestionArea, new Separator(),
+                questionHeaderBar, quickPromptsPane, aiQuestionArea, new Separator(),
                 aiResponseHeader, aiResponseArea
         );
 
@@ -261,7 +302,7 @@ public class MainApp extends Application {
         });
         // КВАНТОВЫЙ ПЕРЕХВАТ: Явно вытаскиваем ссылку на ComboBox для лямбда-потока кнопки
         final ComboBox<String> finalAiModelCombo = this.aiModelCombo;
-        aiBtn.setOnAction(e -> controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, finalAiModelCombo, aiQuestionArea, aiResponseArea));
+        aiBtn.setOnAction(e -> controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, finalAiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea));
 
         Scene scene = new Scene(mainLayout, 1180, 750);
         primaryStage.setTitle("LIAQET Evolution Terminal v1.0 [JavaFX Edition]");

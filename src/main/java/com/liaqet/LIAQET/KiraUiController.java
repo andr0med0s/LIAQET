@@ -88,7 +88,7 @@ public class KiraUiController {
         handleRefreshAction(item.uid(), aiResponseArea);
     }
 
-    public void handleAiAnalysis(Label assetNameLabel, ComboBox<String> tfGroupCombo, ComboBox<String> aiModelCombo, TextArea aiQuestionArea, TextArea aiResponseArea) {
+    public void handleAiAnalysis(Label assetNameLabel, ComboBox<String> tfGroupCombo, ComboBox<String> aiModelCombo, String priorityDirection, TextArea aiQuestionArea, TextArea aiResponseArea) {
 
         if (lastCalculatedPackage == null) {
             aiResponseArea.setText("Ошибка: Показатели рынка ещё не рассчитаны.");
@@ -109,8 +109,9 @@ public class KiraUiController {
         final String targetModel = selectedModel;
         final String selectedGroup = tfGroupCombo.getValue();
         final String assetTitle = assetNameLabel.getText();
+        final String activePriority = (priorityDirection == null || priorityDirection.isEmpty()) ? "AUTO" : priorityDirection;
 
-        aiResponseArea.setText("AI Copilot собирает срез по 3 экранам, уровням и ATR...\nСвязь с LM Studio установлена. Идет анализ...");
+        aiResponseArea.setText("AI Copilot [Режим: " + activePriority + "] собирает срез по 3 экранам и ATR...\nСвязь с LM Studio установлена. Идет анализ...");
 
         Thread aiThread = new Thread(() -> {
             try {
@@ -138,16 +139,16 @@ public class KiraUiController {
                         targetModel,
                         assetTitle,
                         selectedGroup,
+                        activePriority,
                         s1, s2, s3,
                         finalQuestion
                 );
 
                 java.time.format.DateTimeFormatter timeFormatter = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss");
                 String timestamp = java.time.LocalTime.now().format(timeFormatter);
-                String finalResponseText = String.format("[%s] AI COPILOT (%s):\n\n%s", timestamp, selectedGroup, aiVerdict);
+                String finalResponseText = String.format("[%s] AI COPILOT [%s] (%s):\n\n%s", timestamp, activePriority, selectedGroup, aiVerdict);
 
-                // Автосохранение разбора в дневник сделок
-                appendToCopilotJournal(assetTitle, selectedGroup, targetModel, finalQuestion, aiVerdict);
+                appendToCopilotJournal(assetTitle, selectedGroup, activePriority, targetModel, finalQuestion, aiVerdict);
 
                 Platform.runLater(() -> aiResponseArea.setText(finalResponseText));
             } catch (Exception e) {
@@ -158,21 +159,18 @@ public class KiraUiController {
         aiThread.start();
     }
 
-    /**
-     * Записывает каждый разбор AI Copilot в локальный файл дневника copilot_journal.txt.
-     */
-    private void appendToCopilotJournal(String asset, String group, String model, String question, String verdict) {
+    private void appendToCopilotJournal(String asset, String group, String priority, String model, String question, String verdict) {
         try {
             String dateTime = java.time.LocalDateTime.now()
                     .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
             String entry = String.format(
                     "====================================================================\n" +
                             "ДАТА: %s | %s\n" +
-                            "СЕТКА: %s | МОДЕЛЬ: %s\n" +
+                            "СЕТКА: %s | ПРИОРИТЕТ: %s | МОДЕЛЬ: %s\n" +
                             "ЗАПРОС: %s\n" +
                             "--------------------------------------------------------------------\n" +
                             "%s\n\n",
-                    dateTime, asset, group, model, question, verdict
+                    dateTime, asset, group, priority, model, question, verdict
             );
             java.nio.file.Files.writeString(
                     java.nio.file.Paths.get("copilot_journal.txt"),

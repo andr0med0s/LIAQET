@@ -10,13 +10,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Клиент интеграции ЛИАКЭТ с локальным сервером ИИ LM Studio в режиме AI Copilot (Три экрана Элдера + ATR).
+ * Клиент интеграции ЛИАКЭТ с локальным сервером ИИ LM Studio в режиме AI Copilot (Три экрана Элдера + ATR + Приоритет).
  */
 public class AiClient {
     private final HttpClient httpClient;
     private final String apiUrl;
 
-    // Упаковка данных одного экрана с учетом волатильности ATR
     public record ScreenSnapshot(
             String tfName,
             StochasticResult stoch,
@@ -35,37 +34,51 @@ public class AiClient {
     }
 
     /**
-     * Отправляет полный срез по Трем экранам Элдера (уровни, EMA, ATR) и вопрос трейдера.
+     * Отправляет полный срез по Трем экранам Элдера с учетом приоритетного направления (AUTO / LONG / SHORT).
      */
     public String sendCopilotRequest(
             String targetModel,
             String assetName,
             String groupName,
-            ScreenSnapshot screen1, // Старший экран (Тренд)
-            ScreenSnapshot screen2, // Рабочий экран (Сигнал / Дивергенция)
-            ScreenSnapshot screen3, // Младший экран (Точка входа)
+            String priorityDirection, // "AUTO", "LONG" или "SHORT"
+            ScreenSnapshot screen1,
+            ScreenSnapshot screen2,
+            ScreenSnapshot screen3,
             String userQuestion
     ) {
         try {
+            String directionDirective = switch (priorityDirection) {
+                case "LONG" ->
+                        "ПРИОРИТЕТ ТРЕЙДЕРА: СТРОГО LONG (ПОКУПКА). Анализируй рынок исключительно с точки зрения поиска точки входа в LONG.\n" +
+                                "- В блоке 'РЕЗЮМЕ И ПЛАН СДЕЛКИ' распиши ТОЛЬКО план покупки: триггер входа вверх, стоп-лосс СТРОГО НИЖЕ локального минимума (Low - 0.5..1.0 ATR) и цель наверху (EMA50/200 или High канала).\n" +
+                                "- Не предлагай шорт, но в конфликтах честно предупреди, если тренд или перекупленность играют против покупки.\n";
+                case "SHORT" ->
+                        "ПРИОРИТЕТ ТРЕЙДЕРА: СТРОГО SHORT (ПРОДАЖА). Анализируй рынок исключительно с точки зрения поиска точки входа в SHORT.\n" +
+                                "- В блоке 'РЕЗЮМЕ И ПЛАН СДЕЛКИ' распиши ТОЛЬКО план продажи: триггер входа вниз, стоп-лосс СТРОГО ВЫШЕ локального максимума (High + 0.5..1.0 ATR) и цель внизу (EMA50/200 или Low канала).\n" +
+                                "- Не предлагай лонг, но в конфликтах честно предупреди, если сильный аптренд или перепроданность играют против продажи.\n";
+                default ->
+                        "ПРИОРИТЕТ ТРЕЙДЕРА: АВТО (НЕЙТРАЛЬНО). Сам выбери ОДНО наиболее логичное направление (LONG, SHORT или ОЖИДАНИЕ ВНЕ РЫНКА) и строй весь план строго под него, не смешивая сценарии.\n" +
+                                "- Правило стопов: для SHORT стоп ТОЛЬКО ВЫШЕ High + 0.5..1.0 ATR; для LONG стоп ТОЛЬКО НИЖЕ Low - 0.5..1.0 ATR.\n";
+            };
+
             String systemPrompt =
                     "Ты — AI Copilot терминала ЛИАКЭТ. Твоя задача — дать сжатый экспертный разбор по системе 'Три экрана Элдера + Mean Reversion'.\n" +
+                            directionDirective +
                             "Жесткие правила:\n" +
                             "1. НЕ переписывай входные таблицы и списки цифр из запроса — переходи сразу к аналитическим выводам.\n" +
                             "2. Пиши чистым текстом БЕЗ символов Markdown (никаких ###, **, *). Используй заглавные буквы для заголовков и дефисы для списков.\n" +
-                            "3. Учитывай зоны осцилляторов: значения Stochastic или MFI > 80 — ПЕРЕКУПЛЕННОСТЬ (потенциал отката вниз), < 20 — ПЕРЕПРОДАННОСТЬ (потенциал отскока вверх), 20..80 — нейтральная зона.\n" +
-                            "4. Правило стоп-лоссов (строго!): для SHORT стоп ставится ТОЛЬКО ВЫШЕ локального максимума (High + 0.5..1.0 ATR); для LONG стоп ставится ТОЛЬКО НИЖЕ локального минимума (Low - 0.5..1.0 ATR). Ориентир цели — возврат к EMA50 или EMA200.\n" +
-                            "5. Оценивай согласованность 3 экранов и предупреждай о риске сильного тренда на старшем экране.\n" +
+                            "3. Зоны осцилляторов: Stochastic или MFI > 80 — ПЕРЕКУПЛЕННОСТЬ, < 20 — ПЕРЕПРОДАННОСТЬ, 20..80 — нейтральная зона.\n" +
                             "Формат ответа (строго 3 коротких блока):\n" +
                             "1. ДИАГНОЗ РЫНКА (перегрев/перепроданность и позиция у уровней High/Low)\n" +
-                            "2. КОНФЛИКТЫ И ПОДТВЕРЖДЕНИЯ (согласованность 3 экранов и дивергенций)\n" +
+                            "2. КОНФЛИКТЫ И ПОДТВЕРЖДЕНИЯ (согласованность 3 экранов и риски против выбранного направления)\n" +
                             "3. РЕЗЮМЕ И ПЛАН СДЕЛКИ (условие входа, точный стоп по ATR и цель к EMA)";
 
             String marketContext = String.format(
-                    "ИНСТРУМЕНТ: %s | СЕТКА: %s\n\n" +
+                    "ИНСТРУМЕНТ: %s | СЕТКА: %s | РЕЖИМ: %s\n\n" +
                             "=== ЭКРАН 1 (Старший — %s) ===\n%s\n" +
                             "=== ЭКРАН 2 (Рабочий — %s) ===\n%s\n" +
                             "=== ЭКРАН 3 (Младший — %s) ===\n%s\n",
-                    assetName, groupName,
+                    assetName, groupName, priorityDirection,
                     screen1.tfName(), formatScreenData(screen1),
                     screen2.tfName(), formatScreenData(screen2),
                     screen3.tfName(), formatScreenData(screen3)
@@ -94,7 +107,6 @@ public class AiClient {
                 JSONObject jsonResponse = new JSONObject(response.body());
                 JSONArray choices = jsonResponse.getJSONArray("choices");
                 String rawContent = choices.getJSONObject(0).getJSONObject("message").getString("content").trim();
-                // Программная зачистка остатков Markdown для аккуратного отображения в TextArea
                 return rawContent.replace("**", "").replace("### ", "").replace("## ", "");
             } else {
                 return "[Ошибка ИИ] Сервер LM Studio вернул код: " + response.statusCode();
@@ -128,12 +140,7 @@ public class AiClient {
         List<String> models = new ArrayList<>();
         try {
             String modelsUrl = apiUrl.replace("/chat/completions", "/models");
-
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(modelsUrl))
-                    .GET()
-                    .build();
-
+            HttpRequest request = HttpRequest.newBuilder().uri(URI.create(modelsUrl)).GET().build();
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() == 200) {
@@ -141,12 +148,9 @@ public class AiClient {
                 if (jsonResponse.has("data")) {
                     JSONArray dataArray = jsonResponse.getJSONArray("data");
                     for (int i = 0; i < dataArray.length(); i++) {
-                        JSONObject modelObj = dataArray.getJSONObject(i);
-                        models.add(modelObj.getString("id"));
+                        models.add(dataArray.getJSONObject(i).getString("id"));
                     }
                 }
-            } else {
-                System.err.println("[ИИ Шлюз] Не удалось получить список моделей. Код: " + response.statusCode());
             }
         } catch (Exception e) {
             System.err.println("[ИИ Шлюз] Ошибка при опросе моделей LM Studio: " + e.getMessage());
