@@ -38,3 +38,5 @@ build/
 .DS_Store
 
 src/main/resources/config.properties
+copilot_journal.txt
+favorites.json

@@ -95,59 +95,59 @@ public class KiraUiController {
             return;
         }
 
-        // Получаем выбранную пользователем модель из выпадающего списка.
-        // Если ничего не выбрано, ставим дефолтную заглушку.
         String selectedModel = aiModelCombo.getValue();
         if (selectedModel == null || selectedModel.isEmpty()) {
-            selectedModel = "hermes-3-llama-3.1-8b-lorablated";
+            selectedModel = "ibm/granite-4.1-8b";
         }
 
-
-        // КВАНТОВЫЙ ПЕРЕХВАТ: Если поле пустое, берём дефолтный запрос экспресс-анализа как в Processing!
         String customQuestion = aiQuestionArea.getText().trim();
         if (customQuestion.isEmpty()) {
-            customQuestion = "Сделай стандартный технический анализ текущего состояния рынка по стратегии Mean Reversion.";
+            customQuestion = "Оцени согласованность трех экранов, положение цены относительно уровней High/Low и укажи риски входа.";
         }
 
-        // Локальная копия для передачи в лямбду фонового потока
         final String finalQuestion = customQuestion;
-        final String targetModel = selectedModel; // Фиксируем для лямбда-потока
+        final String targetModel = selectedModel;
+        final String selectedGroup = tfGroupCombo.getValue();
+        final String assetTitle = assetNameLabel.getText();
 
-        aiResponseArea.setText("Робот-Аналитик ЛИАКЭТ обрабатывает ваш запрос...\nСвязь с LM Studio установлена. Идет генерация ответа...");
+        aiResponseArea.setText("AI Copilot собирает срез по 3 экранам, уровням и ATR...\nСвязь с LM Studio установлена. Идет анализ...");
 
         Thread aiThread = new Thread(() -> {
             try {
                 String exactApiUrl = "http://localhost:1234/v1/chat/completions";
                 AiClient aiClient = new AiClient(exactApiUrl);
-                String selectedGroup = tfGroupCombo.getValue();
+                IndicatorPackage lp = lastCalculatedPackage;
 
-                StochasticResult targetStoch; EmaResult targetEma; MfiResult targetMfi;
+                AiClient.ScreenSnapshot s1, s2, s3;
+
                 if (selectedGroup.contains("1 группа")) {
-                    targetStoch = lastCalculatedPackage.tfDay;
-                    targetMfi = lastCalculatedPackage.tfDayMfi;
-                    targetEma = lastCalculatedPackage.tfDayEma50; // ИСПРАВЛЕНО: взяли Ema50
+                    s1 = new AiClient.ScreenSnapshot("Неделя (1W)", lp.tfWeek, lp.tfWeekMfi, lp.tfWeekEma50, lp.tfWeekEma200, lp.tfWeekLevels, lp.tfWeekAtr);
+                    s2 = new AiClient.ScreenSnapshot("День (1D)", lp.tfDay, lp.tfDayMfi, lp.tfDayEma50, lp.tfDayEma200, lp.tfDayLevels, lp.tfDayAtr);
+                    s3 = new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr);
                 } else if (selectedGroup.contains("2 группа")) {
-                    targetStoch = lastCalculatedPackage.tf1h;
-                    targetMfi = lastCalculatedPackage.tf1hMfi;
-                    targetEma = lastCalculatedPackage.tf1hEma50;  // ИСПРАВЛЕНО: взяли Ema50
+                    s1 = new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr);
+                    s2 = new AiClient.ScreenSnapshot("1 Час (1H)", lp.tf1h, lp.tf1hMfi, lp.tf1hEma50, lp.tf1hEma200, lp.tf1hLevels, lp.tf1hAtr);
+                    s3 = new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr);
                 } else {
-                    targetStoch = lastCalculatedPackage.tf15m;
-                    targetMfi = lastCalculatedPackage.tf15mMfi;
-                    targetEma = lastCalculatedPackage.tf15mEma50; // ИСПРАВЛЕНО: взяли Ema50
+                    s1 = new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr);
+                    s2 = new AiClient.ScreenSnapshot("15 Мин (15M)", lp.tf15m, lp.tf15mMfi, lp.tf15mEma50, lp.tf15mEma200, lp.tf15mLevels, lp.tf15mAtr);
+                    s3 = new AiClient.ScreenSnapshot("5 Мин (5M)", lp.tf5m, lp.tf5mMfi, lp.tf5mEma50, lp.tf5mEma200, lp.tf5mLevels, lp.tf5mAtr);
                 }
 
-
-                // Передаем динамическое имя модели targetModel на первый аргумент метода!
-                String aiVerdict = aiClient.sendDialogueRequest(
-                        targetModel, assetNameLabel.getText(), targetStoch.k(), targetStoch.d(),
-                        targetEma.value(), targetMfi.value(), targetMfi.divergenceType(),
+                String aiVerdict = aiClient.sendCopilotRequest(
+                        targetModel,
+                        assetTitle,
+                        selectedGroup,
+                        s1, s2, s3,
                         finalQuestion
                 );
 
-                // ИСПРАВЛЕНО: Штамп времени теперь генерируется строго ЗДЕСЬ — при успешном ответе ИИ!
                 java.time.format.DateTimeFormatter timeFormatter = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss");
                 String timestamp = java.time.LocalTime.now().format(timeFormatter);
-                String finalResponseText = String.format("[%s] ВЕРДИКТ СИСТЕМЫ:\n\n%s", timestamp, aiVerdict);
+                String finalResponseText = String.format("[%s] AI COPILOT (%s):\n\n%s", timestamp, selectedGroup, aiVerdict);
+
+                // Автосохранение разбора в дневник сделок
+                appendToCopilotJournal(assetTitle, selectedGroup, targetModel, finalQuestion, aiVerdict);
 
                 Platform.runLater(() -> aiResponseArea.setText(finalResponseText));
             } catch (Exception e) {
@@ -156,6 +156,34 @@ public class KiraUiController {
         });
         aiThread.setDaemon(true);
         aiThread.start();
+    }
+
+    /**
+     * Записывает каждый разбор AI Copilot в локальный файл дневника copilot_journal.txt.
+     */
+    private void appendToCopilotJournal(String asset, String group, String model, String question, String verdict) {
+        try {
+            String dateTime = java.time.LocalDateTime.now()
+                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+            String entry = String.format(
+                    "====================================================================\n" +
+                            "ДАТА: %s | %s\n" +
+                            "СЕТКА: %s | МОДЕЛЬ: %s\n" +
+                            "ЗАПРОС: %s\n" +
+                            "--------------------------------------------------------------------\n" +
+                            "%s\n\n",
+                    dateTime, asset, group, model, question, verdict
+            );
+            java.nio.file.Files.writeString(
+                    java.nio.file.Paths.get("copilot_journal.txt"),
+                    entry,
+                    java.nio.charset.StandardCharsets.UTF_8,
+                    java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.APPEND
+            );
+        } catch (Exception e) {
+            System.err.println("[Дневник ИИ] Не удалось сохранить запись в журнал: " + e.getMessage());
+        }
     }
 
 

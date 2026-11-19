@@ -1,11 +1,15 @@
 package com.liaqet.LIAQET;
 
 public class IndicatorPackage {
-    // Стохастик и MFI остаются общими для таймфреймов
+    // Стохастик и MFI
     public StochasticResult tfWeek, tfDay, tf4h, tf1h, tf30m, tf15m, tf5m;
     public MfiResult tfWeekMfi, tfDayMfi, tf4hMfi, tf1hMfi, tf30mMfi, tf15mMfi, tf5mMfi;
 
-    // Расщепляем EMA на два боевых периода для каждого таймфрейма
+    // Средний истинный диапазон ATR(14)
+    public double tfWeekAtr, tfDayAtr, tf4hAtr, tf1hAtr, tf30mAtr, tf15mAtr, tf5mAtr;
+
+
+    // EMA 50 и EMA 200
     public EmaResult tfWeekEma50, tfWeekEma200;
     public EmaResult tfDayEma50, tfDayEma200;
     public EmaResult tf4hEma50, tf4hEma200;
@@ -13,6 +17,10 @@ public class IndicatorPackage {
     public EmaResult tf30mEma50, tf30mEma200;
     public EmaResult tf15mEma50, tf15mEma200;
     public EmaResult tf5mEma50, tf5mEma200;
+
+
+    // Уровни High/Low и текущая цена (за 20 свечей)
+    public PriceLevelsResult tfWeekLevels, tfDayLevels, tf4hLevels, tf1hLevels, tf30mLevels, tf15mLevels, tf5mLevels;
 
     /**
      * Удобный геттер для получения нужной EMA в зависимости от настроек UI

@@ -56,14 +56,16 @@ public class AssetAnalyticTask implements Runnable {
             pack.tfWeekMfi = IndicatorsEngine.calculateMfiDivergenceV2(cWeek, 14);
             pack.tfWeekEma50 = IndicatorsEngine.calculateEma(cWeek, 50);
             pack.tfWeekEma200 = IndicatorsEngine.calculateEma(cWeek, 200);
+            pack.tfWeekLevels = IndicatorsEngine.calculatePriceLevels(cWeek, 20);
+            pack.tfWeekAtr = IndicatorsEngine.calculateAtr(cWeek, 14);
 
 // Расчёт индикаторов для Дня (1D) по скачанным данным
             pack.tfDay = IndicatorsEngine.calculateStochastic533(cDay);
             pack.tfDayMfi = IndicatorsEngine.calculateMfiDivergenceV2(cDay, 14);
             pack.tfDayEma50 = IndicatorsEngine.calculateEma(cDay, 50);
             pack.tfDayEma200 = IndicatorsEngine.calculateEma(cDay, 200);
-
-
+            pack.tfDayLevels = IndicatorsEngine.calculatePriceLevels(cDay, 20);
+            pack.tfDayAtr = IndicatorsEngine.calculateAtr(cDay, 14);
 
             // =========================================================================
             // КОНТУР 2: МЛАДШИЕ ТАЙМФРЕЙМЫ (Берем с БОЕВОГО КОНТРАКТА фьючерса)
@@ -75,6 +77,8 @@ public class AssetAnalyticTask implements Runnable {
             pack.tf4hMfi = IndicatorsEngine.calculateMfiDivergenceV2(c4h, 14);
             pack.tf4hEma50 = IndicatorsEngine.calculateEma(c4h, 50);
             pack.tf4hEma200 = IndicatorsEngine.calculateEma(c4h, 200);
+            pack.tf4hLevels = IndicatorsEngine.calculatePriceLevels(c4h, 20);
+            pack.tf4hAtr = IndicatorsEngine.calculateAtr(c4h, 14);
 
             // 1 Час (1h)
             List<Candle> c1h = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_HOUR", now.minus(20, ChronoUnit.DAYS), now);
@@ -82,6 +86,8 @@ public class AssetAnalyticTask implements Runnable {
             pack.tf1hMfi = IndicatorsEngine.calculateMfiDivergenceV2(c1h, 14);
             pack.tf1hEma50 = IndicatorsEngine.calculateEma(c1h, 50);
             pack.tf1hEma200 = IndicatorsEngine.calculateEma(c1h, 200);
+            pack.tf1hLevels = IndicatorsEngine.calculatePriceLevels(c1h, 20);
+            pack.tf1hAtr = IndicatorsEngine.calculateAtr(c1h, 14);
 
             // 30 Минут (30m)
             List<Candle> c30m = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_30_MIN", now.minus(10, ChronoUnit.DAYS), now);
@@ -89,6 +95,8 @@ public class AssetAnalyticTask implements Runnable {
             pack.tf30mMfi = IndicatorsEngine.calculateMfiDivergenceV2(c30m, 14);
             pack.tf30mEma50 = IndicatorsEngine.calculateEma(c30m, 50);
             pack.tf30mEma200 = IndicatorsEngine.calculateEma(c30m, 200);
+            pack.tf30mLevels = IndicatorsEngine.calculatePriceLevels(c30m, 20);
+            pack.tf30mAtr = IndicatorsEngine.calculateAtr(c30m, 14);
 
             // 15 Минут (15m)
             List<Candle> c15m = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_15_MIN", now.minus(5, ChronoUnit.DAYS), now);
@@ -96,6 +104,8 @@ public class AssetAnalyticTask implements Runnable {
             pack.tf15mMfi = IndicatorsEngine.calculateMfiDivergenceV2(c15m, 14);
             pack.tf15mEma50 = IndicatorsEngine.calculateEma(c15m, 50);
             pack.tf15mEma200 = IndicatorsEngine.calculateEma(c15m, 200);
+            pack.tf15mLevels = IndicatorsEngine.calculatePriceLevels(c15m, 20);
+            pack.tf15mAtr = IndicatorsEngine.calculateAtr(c15m, 14);
 
             // 5 Минут (5m)
             List<Candle> c5m = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_5_MIN", now.minus(2, ChronoUnit.DAYS), now);
@@ -103,6 +113,8 @@ public class AssetAnalyticTask implements Runnable {
             pack.tf5mMfi = IndicatorsEngine.calculateMfiDivergenceV2(c5m, 14);
             pack.tf5mEma50 = IndicatorsEngine.calculateEma(c5m, 50);
             pack.tf5mEma200 = IndicatorsEngine.calculateEma(c5m, 200);
+            pack.tf5mLevels = IndicatorsEngine.calculatePriceLevels(c5m, 20);
+            pack.tf5mAtr = IndicatorsEngine.calculateAtr(c5m, 14);
 
             // Безопасный проброс результатов в JavaFX UI thread
             Platform.runLater(() -> {

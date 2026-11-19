@@ -155,32 +155,71 @@ public class MainApp extends Application {
         aiModelCombo = new ComboBox<>();
         aiModelCombo.setMaxWidth(Double.MAX_VALUE);
         aiModelCombo.setStyle("-fx-background-color: #0d1117; -fx-text-fill: #ffffff; -fx-border-color: #30363d; -fx-font-weight: bold;");
+        aiModelCombo.setButtonCell(new ListCell<>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty || item == null ? "" : item);
+                setStyle("-fx-text-fill: #58a6ff; -fx-background-color: #0d1117; -fx-font-weight: bold;");
+            }
+        });
 
         Label aiModelLabel = new Label("Активная нейросеть ядра:");
         aiModelLabel.setStyle("-fx-text-fill: #8b949e; -fx-font-size: 11px;");
 
-        Label aiQuestionHeader = new Label("1. ВВОД ВОПРОСА ИЛИ ЗАДАНИЯ ДЛЯ ИИ");
+        Label aiQuestionHeader = new Label("1. БЫСТРЫЕ КОМАНДЫ И ЗАПРОС КОПАЙЛОТУ");
         aiQuestionHeader.setStyle("-fx-text-fill: #58a6ff; -fx-font-size: 12px; -fx-font-weight: bold;");
+
+        // Панель быстрых сценариев (чипсы как в AI Copilot)
+        FlowPane quickPromptsPane = new FlowPane(6, 6);
+        String chipStyle = "-fx-background-color: #21262d; -fx-text-fill: #c9d1d9; -fx-border-color: #30363d; -fx-border-radius: 4; -fx-background-radius: 4; -fx-font-size: 11px; -fx-cursor: hand;";
+
+        Button btnCheckSetup = new Button("Проверка сетапа");
+        btnCheckSetup.setStyle(chipStyle);
+        btnCheckSetup.setOnAction(e -> {
+            aiQuestionArea.setText("Оцени согласованность трех экранов. Есть ли сейчас перекос от EMA 50/200 и подтверждение по MFI для входа в Mean Reversion?");
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, aiQuestionArea, aiResponseArea);
+        });
+
+        Button btnFindRisks = new Button("Поиск противоречий");
+        btnFindRisks.setStyle(chipStyle);
+        btnFindRisks.setOnAction(e -> {
+            aiQuestionArea.setText("Найди слабые места и противоречия между старшим трендом (Экран 1) и рабочим сигналом (Экран 2). Что может пойти не так?");
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, aiQuestionArea, aiResponseArea);
+        });
+
+        Button btnTradePlan = new Button("Уровни и план сделки");
+        btnTradePlan.setStyle(chipStyle);
+        btnTradePlan.setOnAction(e -> {
+            aiQuestionArea.setText("Опираясь на уровни High/Low канала и EMA, сформулируй триггер для входа, логичный стоп за экстремум и цель возврата к среднему.");
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, aiQuestionArea, aiResponseArea);
+        });
+
+        Button btnPositionReview = new Button("Оценка позиции");
+        btnPositionReview.setStyle(chipStyle);
+        btnPositionReview.setOnAction(e -> {
+            aiQuestionArea.setText("Я уже в позиции по текущему сигналу. Оцени, не исчерпан ли импульс по Стохастику и пора ли переносить стоп в безубыток.");
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, aiQuestionArea, aiResponseArea);
+        });
+
+        quickPromptsPane.getChildren().addAll(btnCheckSetup, btnFindRisks, btnTradePlan, btnPositionReview);
 
         Label aiResponseHeader = new Label("2. КВАНТОВЫЙ ВЕРДИКТ НЕЙРОСЕТИ");
         aiResponseHeader.setStyle("-fx-text-fill: #ff5858; -fx-font-size: 12px; -fx-font-weight: bold;");
 
-// Слушатель смены модели: меняет заголовок на лету!
+        // Слушатель смены модели: меняет заголовок на лету!
         aiModelCombo.valueProperty().addListener((obs, oldModel, newModel) -> {
             if (newModel != null) {
-                // Отрезаем лишние пути, если имя модели слишком длинное
                 String shortName = newModel.contains("/") ? newModel.substring(newModel.lastIndexOf("/") + 1) : newModel;
-                // Убираем расширения файлов типа .gguf для красоты
                 shortName = shortName.replace(".gguf", "").toUpperCase();
-                aiResponseHeader.setText("2. КВАНТОВЫЙ ВЕРДИКТ СИСТЕМЫ (" + shortName + ")");
+                aiResponseHeader.setText("2. ВЕРДИКТ AI COPILOT (" + shortName + ")");
             }
         });
 
-
-        // Вставляем выпадающий список в стек компонентов правой панели
+        // Вставляем все компоненты в правую панель
         rightLayout.getChildren().addAll(
                 aiModelLabel, aiModelCombo, new Separator(),
-                aiQuestionHeader, aiQuestionArea, new Separator(),
+                aiQuestionHeader, quickPromptsPane, aiQuestionArea, new Separator(),
                 aiResponseHeader, aiResponseArea
         );
 

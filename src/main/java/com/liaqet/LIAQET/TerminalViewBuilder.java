@@ -45,11 +45,12 @@ public class TerminalViewBuilder {
         tableGrid.setVgap(4);
         tableGrid.setStyle("-fx-background-color: #0d1117; -fx-padding: 10; -fx-background-radius: 6; -fx-border-color: #30363d; -fx-border-radius: 6;");
 
-        ColumnConstraints col1 = new ColumnConstraints(120);
-        ColumnConstraints col2 = new ColumnConstraints(110);
-        ColumnConstraints col3 = new ColumnConstraints(110);
-        ColumnConstraints col4 = new ColumnConstraints(100);
-        ColumnConstraints col5 = new ColumnConstraints(120);
+        ColumnConstraints col1 = new ColumnConstraints(115);
+        ColumnConstraints col2 = new ColumnConstraints(120);
+        ColumnConstraints col3 = new ColumnConstraints(135); // Было 110 — теперь [Δ Медв] влезет целиком
+        ColumnConstraints col4 = new ColumnConstraints(95);
+        ColumnConstraints col5 = new ColumnConstraints(125);
+
         tableGrid.getColumnConstraints().addAll(col1, col2, col3, col4, col5);
     }
 
@@ -59,7 +60,8 @@ public class TerminalViewBuilder {
         label.setPadding(new Insets(8, 10, 8, 10));
         label.setMaxWidth(Double.MAX_VALUE);
         label.setMaxHeight(Double.MAX_VALUE);
-        label.setStyle("-fx-text-fill: " + textHexColor + "; -fx-background-color: " + bgHexColor + "; -fx-font-family: 'Consolas'; -fx-font-size: 12px; -fx-background-radius: 2;");
+        label.setStyle("-fx-text-fill: " + textHexColor + "; -fx-background-color: " + bgHexColor + "; -fx-font-family: 'Segoe UI'; -fx-font-size: 12px; -fx-font-weight: bold; -fx-background-radius: 2;");
         return label;
     }
+
 }

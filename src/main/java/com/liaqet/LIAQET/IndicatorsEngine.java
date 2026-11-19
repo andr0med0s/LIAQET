@@ -232,5 +232,49 @@ public class IndicatorsEngine {
         return new Candle(time, open, high, low, close, volume);
     }
 
+    /**
+     * Расчет локальных уровней High/Low за последние N свечей и позиции цены в диапазоне.
+     */
+    public static PriceLevelsResult calculatePriceLevels(List<Candle> candles, int lookback) {
+        if (candles == null || candles.isEmpty()) {
+            return new PriceLevelsResult();
+        }
+
+        int size = candles.size();
+        int startIdx = Math.max(0, size - lookback);
+        double currentClose = candles.get(size - 1).close();
+
+        double maxHigh = Double.MIN_VALUE;
+        double minLow = Double.MAX_VALUE;
+
+        for (int i = startIdx; i < size; i++) {
+            if (candles.get(i).high() > maxHigh) maxHigh = candles.get(i).high();
+            if (candles.get(i).low() < minLow) minLow = candles.get(i).low();
+        }
+
+        double range = maxHigh - minLow;
+        double posPercent = (range == 0) ? 50.0 : ((currentClose - minLow) / range) * 100.0;
+
+        return new PriceLevelsResult(currentClose, maxHigh, minLow, posPercent);
+    }
+
+    /**
+     * Расчет среднего истинного диапазона ATR(period) в абсолютных единицах.
+     */
+    public static double calculateAtr(List<Candle> candles, int period) {
+        if (candles == null || candles.size() <= period) {
+            return 0.0;
+        }
+        int size = candles.size();
+        double sumTr = 0.0;
+        for (int i = size - period; i < size; i++) {
+            double high = candles.get(i).high();
+            double low = candles.get(i).low();
+            double prevClose = candles.get(i - 1).close();
+            double tr = Math.max(high - low, Math.max(Math.abs(high - prevClose), Math.abs(low - prevClose)));
+            sumTr += tr;
+        }
+        return sumTr / period;
+    }
 
 }
