@@ -184,6 +184,110 @@ public class KiraUiController {
         }
     }
 
+    /**
+     * Формирует полный промпт и срез 3 экранов и копирует их в системный буфер обмена для вставки в Cherry Studio.
+     */
+    public void copySnapshotForCherryStudio(Label assetNameLabel, ComboBox<String> tfGroupCombo, String priorityDirection, TextArea aiQuestionArea, TextArea aiResponseArea) {
+        if (lastCalculatedPackage == null) {
+            aiResponseArea.setText("Ошибка: Сначала обновите данные по инструменту, чтобы собрать срез.");
+            return;
+        }
+
+        String selectedGroup = tfGroupCombo.getValue();
+        String assetTitle = assetNameLabel.getText();
+        String activePriority = (priorityDirection == null || priorityDirection.isEmpty()) ? "AUTO" : priorityDirection;
+        String customQuestion = aiQuestionArea.getText().trim();
+        if (customQuestion.isEmpty()) {
+            customQuestion = "Проведи глубокий разбор сетапа по Трем экранам Элдера и Mean Reversion, проверь новостной фон по активу через веб-поиск и предложи план сделки со стопом по ATR.";
+        }
+
+        IndicatorPackage lp = lastCalculatedPackage;
+        AiClient.ScreenSnapshot s1, s2, s3;
+
+        if (selectedGroup.contains("1 группа")) {
+            s1 = new AiClient.ScreenSnapshot("Неделя (1W)", lp.tfWeek, lp.tfWeekMfi, lp.tfWeekEma50, lp.tfWeekEma200, lp.tfWeekLevels, lp.tfWeekAtr);
+            s2 = new AiClient.ScreenSnapshot("День (1D)", lp.tfDay, lp.tfDayMfi, lp.tfDayEma50, lp.tfDayEma200, lp.tfDayLevels, lp.tfDayAtr);
+            s3 = new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr);
+        } else if (selectedGroup.contains("2 группа")) {
+            s1 = new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr);
+            s2 = new AiClient.ScreenSnapshot("1 Час (1H)", lp.tf1h, lp.tf1hMfi, lp.tf1hEma50, lp.tf1hEma200, lp.tf1hLevels, lp.tf1hAtr);
+            s3 = new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr);
+        } else {
+            s1 = new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr);
+            s2 = new AiClient.ScreenSnapshot("15 Мин (15M)", lp.tf15m, lp.tf15mMfi, lp.tf15mEma50, lp.tf15mEma200, lp.tf15mLevels, lp.tf15mAtr);
+            s3 = new AiClient.ScreenSnapshot("5 Мин (5M)", lp.tf5m, lp.tf5mMfi, lp.tf5mEma50, lp.tf5mEma200, lp.tf5mLevels, lp.tf5mAtr);
+        }
+
+        String snapshotText = AiClient.buildMarketSnapshotText(assetTitle, selectedGroup, activePriority, s1, s2, s3);
+
+        String cherryExportPayload =
+                "Ты — старший аналитик и риск-менеджер (режим рассуждений + веб-поиск). " +
+                "Ниже актуальный технический срез из терминала ЛИАКЭТ по системе 'Три экрана Элдера + Mean Reversion'.\n" +
+                "1) Проанализируй согласованность 3 экранов, уровни High/Low и волатильность ATR.\n" +
+                "2) Если доступен поиск в интернете — проверь свежие новости и драйверы по этому инструменту за последние 24–48 часов.\n" +
+                "3) Учти приоритет направления (" + activePriority + "): для SHORT вход ищем в верхней зоне канала (у High) с целью к EMA/Low и стопом выше High + ATR; для LONG — в нижней зоне (у Low) с целью к EMA/High и стопом ниже Low - ATR.\n\n" +
+                snapshotText +
+                "\n[ЗАДАЧА]: " + customQuestion;
+
+        javafx.scene.input.ClipboardContent content = new javafx.scene.input.ClipboardContent();
+        content.putString(cherryExportPayload);
+        javafx.scene.input.Clipboard.getSystemClipboard().setContent(content);
+
+        aiResponseArea.setText(
+                "[ГОТОВО ДЛЯ CHERRY STUDIO]\n" +
+                "Полный срез рынка (" + assetTitle + " | " + selectedGroup + " | Приоритет: " + activePriority + ") скопирован в буфер обмена!\n\n" +
+                "Переключайся в Cherry Studio, нажимай Ctrl+V и запускай глубокий разбор с веб-поиском."
+        );
+    }
+
+    /**
+     * Автоматически перезаписывает файл latest_market_snapshot.md для автономной работы Cherry Studio (модульный RAG-мост).
+     */
+    public void exportSnapshotToMarkdownFile() {
+        if (lastCalculatedPackage == null) return;
+
+        try {
+            IndicatorPackage lp = lastCalculatedPackage;
+            String assetTitle = (currentlySelectedAsset != null)
+                    ? currentlySelectedAsset.name() + " [" + currentlySelectedAsset.ticker() + "]"
+                    : mainApp.getAssetNameLabel().getText();
+
+            String dateTime = java.time.LocalDateTime.now()
+                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+
+            AiClient.ScreenSnapshot w = new AiClient.ScreenSnapshot("Неделя (1W)", lp.tfWeek, lp.tfWeekMfi, lp.tfWeekEma50, lp.tfWeekEma200, lp.tfWeekLevels, lp.tfWeekAtr);
+            AiClient.ScreenSnapshot d = new AiClient.ScreenSnapshot("День (1D)", lp.tfDay, lp.tfDayMfi, lp.tfDayEma50, lp.tfDayEma200, lp.tfDayLevels, lp.tfDayAtr);
+            AiClient.ScreenSnapshot h4 = new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr);
+            AiClient.ScreenSnapshot h1 = new AiClient.ScreenSnapshot("1 Час (1H)", lp.tf1h, lp.tf1hMfi, lp.tf1hEma50, lp.tf1hEma200, lp.tf1hLevels, lp.tf1hAtr);
+            AiClient.ScreenSnapshot m30 = new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr);
+            AiClient.ScreenSnapshot m15 = new AiClient.ScreenSnapshot("15 Мин (15M)", lp.tf15m, lp.tf15mMfi, lp.tf15mEma50, lp.tf15mEma200, lp.tf15mLevels, lp.tf15mAtr);
+            AiClient.ScreenSnapshot m5 = new AiClient.ScreenSnapshot("5 Мин (5M)", lp.tf5m, lp.tf5mMfi, lp.tf5mEma50, lp.tf5mEma200, lp.tf5mLevels, lp.tf5mAtr);
+
+            String mdContent = String.format(
+                    "# Актуальный срез рынка LIAQET\n" +
+                            "- **Инструмент:** %s\n" +
+                            "- **Время обновления:** %s\n\n" +
+                            "## 1. Инвестиционная сетка (1W / 1D / 4H)\n%s\n" +
+                            "## 2. Среднесрочная сетка (4H / 1H / 30M)\n%s\n" +
+                            "## 3. Скальперская сетка (30M / 15M / 5M)\n%s\n",
+                    assetTitle, dateTime,
+                    AiClient.buildMarketSnapshotText(assetTitle, "1 группа (1W/1D/4H)", "AUTO", w, d, h4),
+                    AiClient.buildMarketSnapshotText(assetTitle, "2 группа (4H/1H/30M)", "AUTO", h4, h1, m30),
+                    AiClient.buildMarketSnapshotText(assetTitle, "3 группа (30M/15M/5M)", "AUTO", m30, m15, m5)
+            );
+
+            java.nio.file.Files.writeString(
+                    java.nio.file.Paths.get("latest_market_snapshot.md"),
+                    mdContent,
+                    java.nio.charset.StandardCharsets.UTF_8,
+                    java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
+            );
+        } catch (Exception e) {
+            System.err.println("[Модуль Cherry Studio] Ошибка записи latest_market_snapshot.md: " + e.getMessage());
+        }
+    }
+
 
     public void updateFavButtonState(Button favBtn) {
         if (favBtn == null) return;
@@ -227,6 +331,7 @@ public class KiraUiController {
 
     public void setLastCalculatedPackage(IndicatorPackage pack) {
         this.lastCalculatedPackage = pack;
+        exportSnapshotToMarkdownFile();
     }
 
     public IndicatorPackage getLastCalculatedPackage() {

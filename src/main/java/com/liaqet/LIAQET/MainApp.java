@@ -243,7 +243,13 @@ public class MainApp extends Application {
             controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea);
         });
 
-        quickPromptsPane.getChildren().addAll(btnCheckSetup, btnFindRisks, btnTradePlan, btnPositionReview);
+        Button btnCherryExport = new Button("📋 В Cherry Studio");
+        btnCherryExport.setStyle("-fx-background-color: #162436; -fx-text-fill: #58a6ff; -fx-border-color: #1f6feb; -fx-border-radius: 4; -fx-background-radius: 4; -fx-font-size: 11px; -fx-font-weight: bold; -fx-cursor: hand;");
+        btnCherryExport.setOnAction(e -> {
+            controller.copySnapshotForCherryStudio(assetNameLabel, tfGroupCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea);
+        });
+
+        quickPromptsPane.getChildren().addAll(btnCheckSetup, btnFindRisks, btnTradePlan, btnPositionReview, btnCherryExport);
 
         Label aiResponseHeader = new Label("2. КВАНТОВЫЙ ВЕРДИКТ НЕЙРОСЕТИ");
         aiResponseHeader.setStyle("-fx-text-fill: #ff5858; -fx-font-size: 12px; -fx-font-weight: bold;");

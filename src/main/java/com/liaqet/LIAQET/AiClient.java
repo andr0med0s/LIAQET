@@ -10,7 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Клиент интеграции ЛИАКЭТ с локальным сервером ИИ LM Studio в режиме AI Copilot (Три экрана Элдера + ATR + Приоритет).
+ * Клиент интеграции ЛИАКЭТ с локальным сервером ИИ LM Studio и экспортом в Cherry Studio.
  */
 public class AiClient {
     private final HttpClient httpClient;
@@ -34,8 +34,28 @@ public class AiClient {
     }
 
     /**
-     * Отправляет полный срез по Трем экранам Элдера с учетом приоритетного направления (AUTO / LONG / SHORT).
+     * Формирует единый структурированный срез рынка (используется и для LM Studio, и для экспорта в Cherry Studio).
      */
+    public static String buildMarketSnapshotText(
+            String assetName,
+            String groupName,
+            String priorityDirection,
+            ScreenSnapshot screen1,
+            ScreenSnapshot screen2,
+            ScreenSnapshot screen3
+    ) {
+        return String.format(
+                "ИНСТРУМЕНТ: %s | СЕТКА: %s | ПРИОРИТЕТ: %s\n\n" +
+                        "=== ЭКРАН 1 (Старший — %s) ===\n%s\n" +
+                        "=== ЭКРАН 2 (Рабочий — %s) ===\n%s\n" +
+                        "=== ЭКРАН 3 (Младший — %s) ===\n%s\n",
+                assetName, groupName, priorityDirection,
+                screen1.tfName(), formatScreenData(screen1),
+                screen2.tfName(), formatScreenData(screen2),
+                screen3.tfName(), formatScreenData(screen3)
+        );
+    }
+
     public String sendCopilotRequest(
             String targetModel,
             String assetName,
@@ -49,16 +69,18 @@ public class AiClient {
         try {
             String directionDirective = switch (priorityDirection) {
                 case "LONG" ->
-                        "ПРИОРИТЕТ ТРЕЙДЕРА: СТРОГО LONG (ПОКУПКА). Анализируй рынок исключительно с точки зрения поиска точки входа в LONG.\n" +
-                                "- В блоке 'РЕЗЮМЕ И ПЛАН СДЕЛКИ' распиши ТОЛЬКО план покупки: триггер входа вверх, стоп-лосс СТРОГО НИЖЕ локального минимума (Low - 0.5..1.0 ATR) и цель наверху (EMA50/200 или High канала).\n" +
-                                "- Не предлагай шорт, но в конфликтах честно предупреди, если тренд или перекупленность играют против покупки.\n";
+                        "ПРИОРИТЕТ ТРЕЙДЕРА: СТРОГО LONG (ПОКУПКА по Mean Reversion / тренду).\n" +
+                                "- ТРИГГЕР ВХОДА LONG: ищи в НИЖНЕЙ зоне канала (отбой от Low, выход Stochastic вверх из зоны <20 или бычья дивергенция MFI), а НЕ после того, как цена уже улетела к High.\n" +
+                                "- СТОП-ЛОСС: СТРОГО НИЖЕ локального минимума (Low - 0.5..1.0 ATR).\n" +
+                                "- ЦЕЛЬ: возврат вверх к EMA50/200 или верхней границе канала (High). Точка входа и цель обязаны отличаться!\n";
                 case "SHORT" ->
-                        "ПРИОРИТЕТ ТРЕЙДЕРА: СТРОГО SHORT (ПРОДАЖА). Анализируй рынок исключительно с точки зрения поиска точки входа в SHORT.\n" +
-                                "- В блоке 'РЕЗЮМЕ И ПЛАН СДЕЛКИ' распиши ТОЛЬКО план продажи: триггер входа вниз, стоп-лосс СТРОГО ВЫШЕ локального максимума (High + 0.5..1.0 ATR) и цель внизу (EMA50/200 или Low канала).\n" +
-                                "- Не предлагай лонг, но в конфликтах честно предупреди, если сильный аптренд или перепроданность играют против продажи.\n";
+                        "ПРИОРИТЕТ ТРЕЙДЕРА: СТРОГО SHORT (ПРОДАЖА по Mean Reversion / откату).\n" +
+                                "- ТРИГГЕР ВХОДА SHORT: ищи в ВЕРХНЕЙ зоне канала (отбой от High, разворот Stochastic вниз из зоны >80, медвежья дивергенция MFI или пробой локальной поддержки сверху вниз), а НЕ после того, как цена уже упала до дна (Low).\n" +
+                                "- СТОП-ЛОСС: СТРОГО ВЫШЕ локального максимума (High + 0.5..1.0 ATR).\n" +
+                                "- ЦЕЛЬ: возврат вниз к EMA50/200 или нижней границе канала (Low). Точка входа и цель обязаны отличаться!\n";
                 default ->
-                        "ПРИОРИТЕТ ТРЕЙДЕРА: АВТО (НЕЙТРАЛЬНО). Сам выбери ОДНО наиболее логичное направление (LONG, SHORT или ОЖИДАНИЕ ВНЕ РЫНКА) и строй весь план строго под него, не смешивая сценарии.\n" +
-                                "- Правило стопов: для SHORT стоп ТОЛЬКО ВЫШЕ High + 0.5..1.0 ATR; для LONG стоп ТОЛЬКО НИЖЕ Low - 0.5..1.0 ATR.\n";
+                        "ПРИОРИТЕТ ТРЕЙДЕРА: АВТО (НЕЙТРАЛЬНО). Выбери ОДНО логичное направление (LONG, SHORT или ОЖИДАНИЕ) и строй план строго под него.\n" +
+                                "- Логика Mean Reversion: в SHORT входим из верхней зоны канала (у High) с целью к EMA/Low и стопом выше High + ATR; в LONG входим из нижней зоны (у Low) с целью к EMA/High и стопом ниже Low - ATR. Никогда не ставь вход и цель на один и тот же уровень.\n";
             };
 
             String systemPrompt =
@@ -71,19 +93,9 @@ public class AiClient {
                             "Формат ответа (строго 3 коротких блока):\n" +
                             "1. ДИАГНОЗ РЫНКА (перегрев/перепроданность и позиция у уровней High/Low)\n" +
                             "2. КОНФЛИКТЫ И ПОДТВЕРЖДЕНИЯ (согласованность 3 экранов и риски против выбранного направления)\n" +
-                            "3. РЕЗЮМЕ И ПЛАН СДЕЛКИ (условие входа, точный стоп по ATR и цель к EMA)";
+                            "3. РЕЗЮМЕ И ПЛАН СДЕЛКИ (условие входа у нужного края канала, точный стоп по ATR и цель к EMA)";
 
-            String marketContext = String.format(
-                    "ИНСТРУМЕНТ: %s | СЕТКА: %s | РЕЖИМ: %s\n\n" +
-                            "=== ЭКРАН 1 (Старший — %s) ===\n%s\n" +
-                            "=== ЭКРАН 2 (Рабочий — %s) ===\n%s\n" +
-                            "=== ЭКРАН 3 (Младший — %s) ===\n%s\n",
-                    assetName, groupName, priorityDirection,
-                    screen1.tfName(), formatScreenData(screen1),
-                    screen2.tfName(), formatScreenData(screen2),
-                    screen3.tfName(), formatScreenData(screen3)
-            );
-
+            String marketContext = buildMarketSnapshotText(assetName, groupName, priorityDirection, screen1, screen2, screen3);
             String finalUserMessage = marketContext + "\n[ЗАПРОС ТРЕЙДЕРА]: " + userQuestion;
 
             JSONObject requestBody = new JSONObject();
@@ -117,7 +129,7 @@ public class AiClient {
         }
     }
 
-    private String formatScreenData(ScreenSnapshot s) {
+    private static String formatScreenData(ScreenSnapshot s) {
         if (s.stoch().isError() || s.levels().isError()) {
             return "Нет данных / низкая ликвидность на таймфрейме.";
         }
