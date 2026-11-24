@@ -36,12 +36,18 @@ public class FavoritesManager {
             JSONArray jsonArray = new JSONArray(content);
             for (int i = 0; i < jsonArray.length(); i++) {
                 JSONObject obj = jsonArray.getJSONObject(i);
-                favoritesList.add(new InstrumentItem(
-                        obj.getString("name"),
-                        obj.getString("ticker"),
-                        obj.getString("uid"),
-                        obj.getString("type")
-                ));
+                String name = obj.optString("name", "Без названия");
+                String ticker = obj.optString("ticker", "—");
+                String uid = obj.optString("uid", "—");
+                String type = obj.optString("type", "share");
+                String basicAsset = obj.optString("basicAsset", "");
+
+                // Авто-подхват базового актива для уже сохраненных в избранном фьючерсов (например, NRX6 -> NR, SOH7 -> SO)
+                if (basicAsset.isEmpty() && ("future".equalsIgnoreCase(type) || "futures".equalsIgnoreCase(type)) && ticker.length() >= 2) {
+                    basicAsset = ticker.substring(0, 2).toUpperCase();
+                }
+
+                favoritesList.add(new InstrumentItem(name, ticker, uid, type, basicAsset));
             }
             System.out.println("[Избранное] Успешно загружено инструментов из кэша: " + favoritesList.size());
         } catch (Exception e) {
@@ -61,6 +67,7 @@ public class FavoritesManager {
                 obj.put("ticker", item.ticker());
                 obj.put("uid", item.uid());
                 obj.put("type", item.type());
+                obj.put("basicAsset", item.basicAsset() != null ? item.basicAsset() : "");
                 jsonArray.put(obj);
             }
 

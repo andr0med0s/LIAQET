@@ -303,26 +303,13 @@ public class KiraUiController {
     public void executeAnalysis(String figi, TextArea aiResponseArea) {
         String token = ConfigLoader.getToken();
         if (token != null && !token.isEmpty()) {
+            InstrumentItem asset = (currentlySelectedAsset != null)
+                    ? currentlySelectedAsset
+                    : new InstrumentItem("Актив", figi, figi, "share", "");
 
-            // Базовый сценарий: и старшие (1W/1D), и младшие ТФ используют проверенный UID контракта
-            String baseAssetUid = figi;
-            String combatContractUid = figi;
+            mainApp.getAssetNameLabel().setText("АКТИВ: " + asset.name() + " [" + asset.ticker() + "]");
 
-            // БЕЗОПАСНЫЙ КВАНТОВЫЙ ПЕРЕХВАТ (Защита от 404 ошибок брокера)
-            if (currentlySelectedAsset != null && currentlySelectedAsset.ticker().equals("NRV6")) {
-                // Поскольку Т-Банк блокирует прямой спот Henry Hub, используем родной рабочий UID контракта.
-                // Наш AssetAnalyticTask автоматически переварит его без сетевых сбоев!
-                baseAssetUid = figi;
-                System.out.println("[Ядро LIAQET] Запуск анализа газа NRV6. Применен режим безопасной склейки контракта.");
-            }
-
-            // Обновляем текстовый статус на экране
-            if (currentlySelectedAsset != null) {
-                mainApp.getAssetNameLabel().setText("АКТИВ: " + currentlySelectedAsset.name() + " [" + currentlySelectedAsset.ticker() + "]");
-            }
-
-            // Передаем гарантированно рабочие параметры в асинхронный поток расчетов
-            AssetAnalyticTask analyticTask = new AssetAnalyticTask(token, baseAssetUid, combatContractUid, mainApp, aiResponseArea);
+            AssetAnalyticTask analyticTask = new AssetAnalyticTask(token, asset, mainApp, aiResponseArea);
             Thread backgroundThread = new Thread(analyticTask);
             backgroundThread.setDaemon(true);
             backgroundThread.start();

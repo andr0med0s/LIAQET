@@ -6,6 +6,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -220,14 +221,15 @@ public class TInvestClient {
                 .replace("INSTRUMENT_KIND_", "")
                 .toLowerCase().trim();
 
-        // Забираем персональный UID фьючерса или акции для gRPC-совместимости
         String correctId = asset.optString("uid", "—");
+        String basicAsset = asset.optString("basicAsset", "").trim();
 
         return new InstrumentItem(
                 asset.optString("name", "Без названия"),
                 asset.optString("ticker", "—"),
                 correctId,
-                cleanType
+                cleanType,
+                basicAsset
         );
     }
 
@@ -237,5 +239,110 @@ public class TInvestClient {
         long units = quotation.optLong("units", 0);
         int nano = quotation.optInt("nano", 0);
         return units + (double) nano / 1_000_000_000.0;
+    }
+
+    /**
+     * Загружает и склеивает многолетнюю историю дневных свечей по всем контрактам базового актива (NG, BR, Si, SO и др.).
+     * Применяет Back-adjustment (сдвиг истории на величину гэпа при смене контракта), чтобы EMA/MFI/Stochastic не искажались.
+     */
+    public List<Candle> fetchStitchedFutureDayCandles(String basicAsset, Instant from, Instant to) {
+        List<Candle> stitchedDaily = new ArrayList<>();
+        if (basicAsset == null || basicAsset.isEmpty()) return stitchedDaily;
+
+        try {
+            // 1. Запрашиваем все фьючерсы (включая архивные истёкшие контракты)
+            JSONObject reqBody = new JSONObject();
+            reqBody.put("instrumentStatus", "INSTRUMENT_STATUS_ALL");
+
+            String futuresUrl = BASE_URL + "/tinkoff.public.invest.api.contract.v1.InstrumentsService/Futures";
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(futuresUrl))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString(reqBody.toString()))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                System.err.println("[Склейка фьючерсов] Ошибка получения списка контрактов: " + response.statusCode());
+                return stitchedDaily;
+            }
+
+            JSONObject json = new JSONObject(response.body());
+            if (!json.has("instruments")) return stitchedDaily;
+
+            JSONArray arr = json.getJSONArray("instruments");
+            record FutureMeta(String uid, String ticker, Instant expiration) {}
+            List<FutureMeta> chain = new ArrayList<>();
+
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject f = arr.getJSONObject(i);
+                String ticker = f.optString("ticker", "").toUpperCase().trim();
+                String expStr = f.optString("expirationDate", "");
+                String asset = f.optString("basicAsset", "").toUpperCase().trim();
+
+                // Фильтруем либо по точному совпадению basicAsset, либо по началу тикера (например, NG* или NR*)
+                boolean matchesAsset = asset.equals(basicAsset.toUpperCase()) || ticker.startsWith(basicAsset.toUpperCase());
+
+                if (matchesAsset && !expStr.isEmpty() && !ticker.endsWith("F")) {
+                    Instant exp = Instant.parse(expStr);
+                    if (exp.isAfter(from)) {
+                        chain.add(new FutureMeta(f.getString("uid"), ticker, exp));
+                    }
+                }
+            }
+
+            // Сортируем контракты по дате экспирации от старых к новым
+            chain.sort(Comparator.comparing(FutureMeta::expiration));
+            System.out.println("[Склейка фьючерсов] Найдено контрактов в цепочке " + basicAsset + ": " + chain.size());
+
+            Instant windowStart = from;
+
+            // 2. Последовательно качаем дневные свечи по активным окнам каждого контракта
+            for (FutureMeta meta : chain) {
+                Instant windowEnd = meta.expiration().isBefore(to) ? meta.expiration() : to;
+                if (!windowStart.isBefore(windowEnd)) continue;
+
+                List<Candle> chunk = fetchCandles(meta.uid(), "CANDLE_INTERVAL_DAY", windowStart, windowEnd);
+
+                if (!chunk.isEmpty()) {
+                    // Убираем дубликаты на стыке дней, если предыдущий контракт закрылся тем же днём
+                    if (!stitchedDaily.isEmpty()) {
+                        Instant lastTime = stitchedDaily.get(stitchedDaily.size() - 1).time();
+                        chunk.removeIf(c -> !c.time().isAfter(lastTime));
+                    }
+
+                    // 3. Back-adjustment: сдвигаем прошлую историю на разницу цен (контанго/бэквордацию)
+                    if (!chunk.isEmpty() && !stitchedDaily.isEmpty()) {
+                        double prevClose = stitchedDaily.get(stitchedDaily.size() - 1).close();
+                        double nextOpen = chunk.get(0).open();
+                        double delta = nextOpen - prevClose;
+
+                        for (int j = 0; j < stitchedDaily.size(); j++) {
+                            Candle old = stitchedDaily.get(j);
+                            stitchedDaily.set(j, new Candle(
+                                    old.time(),
+                                    old.open() + delta,
+                                    old.high() + delta,
+                                    old.low() + delta,
+                                    old.close() + delta,
+                                    old.volume()
+                            ));
+                        }
+                    }
+
+                    stitchedDaily.addAll(chunk);
+                    windowStart = windowEnd;
+                }
+
+                // Небольшая пауза, чтобы не упереться в лимиты unary-запросов Т-Инвестиций
+                Thread.sleep(80);
+            }
+
+        } catch (Exception e) {
+            System.err.println("[Склейка фьючерсов] Сбой: " + e.getMessage());
+        }
+
+        return stitchedDaily;
     }
 }

@@ -7,51 +7,65 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /**
- * Комплексный диспетчер расчетов LIAQET.
- * Асинхронно собирает данные с базового актива и боевого фьючерса,
- * рассчитывая индикаторы для всех групп таймфреймов.
+ * Фоновый движок сбора и многоконтурного расчета показателей рынка.
+ * Поддерживает автоматическую Back-adjusted склейку фьючерсов для старшего контура (1W / 1D).
  */
 public class AssetAnalyticTask implements Runnable {
     private final TInvestClient client;
-    private final String baseAssetUid;      // UID спота / индекса (для 1W и 1D)
-    private final String combatContractUid;  // UID торгуемого фьючерса (для мелких TF)
+    private final InstrumentItem targetAsset;
     private final MainApp mainApp;
     private final TextArea aiArea;
 
-    public AssetAnalyticTask(String token, String baseAssetUid, String combatContractUid, MainApp mainApp, TextArea aiArea) {
+    public AssetAnalyticTask(String token, InstrumentItem targetAsset, MainApp mainApp, TextArea aiArea) {
         this.client = new TInvestClient(token);
-        this.baseAssetUid = baseAssetUid;
-        this.combatContractUid = combatContractUid;
+        this.targetAsset = targetAsset;
         this.mainApp = mainApp;
         this.aiArea = aiArea;
     }
 
     @Override
     public void run() {
-        System.out.println("[Диспетчер] Запуск двухконтурного квантового расчета.");
-        System.out.println("Базовый актив: " + baseAssetUid + " | Боевой контракт: " + combatContractUid);
+        String combatContractUid = targetAsset.uid();
         Instant now = Instant.now();
 
         try {
             IndicatorPackage pack = new IndicatorPackage();
+            List<Candle> cDay;
 
-            // =========================================================================
-            // КОНТУР 1: СТАРШИЕ ТАЙМФРЕЙМЫ (Берем с БАЗОВОГО АКТИВА, чтобы убрать гэпы)
-            // =========================================================================
+            // КОНТУР 1: СТАРШИЕ ТАЙМФРЕЙМЫ (1W / 1D)
+            boolean isFuture = "future".equalsIgnoreCase(targetAsset.type()) || "futures".equalsIgnoreCase(targetAsset.type());
+            String baseCode = (targetAsset.basicAsset() != null) ? targetAsset.basicAsset().trim().toUpperCase() : "";
 
-            // Недельный таймфрейм (1W)
+            // Авто-определение базового актива по первым 2 буквам тикера, если поле пришло пустым
+            if (isFuture && baseCode.isEmpty() && targetAsset.ticker() != null && targetAsset.ticker().length() >= 2) {
+                baseCode = targetAsset.ticker().substring(0, 2).toUpperCase();
+            }
 
-// =========================================================================
-// КОНТУР 1: СТАРШИЕ ТАЙМФРЕЙМЫ (С полной автономной агрегацией)
-// =========================================================================
+            if (isFuture && !baseCode.isEmpty()) {
+                final String logBase = baseCode;
+                Platform.runLater(() -> aiArea.setText("Запущена квантовая склейка фьючерсов (" + logBase + ") за 4 года..."));
+                cDay = client.fetchStitchedFutureDayCandles(baseCode, now.minus(1500, ChronoUnit.DAYS), now);
 
-// Расширяем до ~4 лет истории, чтобы aggregateDaysToWeeks собрал больше 200 недель для EMA 200!
-            List<Candle> cDay = client.fetchCandles(baseAssetUid, "CANDLE_INTERVAL_DAY", now.minus(1500, ChronoUnit.DAYS), now);
+                // Если это молодой микро-контракт (например, микро-газ NR) и 200 недель ещё не накопилось — берём историю старшего брата NG
+                if ("NR".equals(baseCode) && cDay.size() < 1000) {
+                    Platform.runLater(() -> aiArea.setText("Добираем многолетнюю историю газа (NG) для недельного контура..."));
+                    List<Candle> ngStitched = client.fetchStitchedFutureDayCandles("NG", now.minus(1500, ChronoUnit.DAYS), now);
+                    if (ngStitched.size() > cDay.size()) {
+                        cDay = ngStitched;
+                    }
+                }
 
-// 2. АВТОНОМНЫЙ ПЕРЕХВАТ: Собираем недели прямо в памяти вашего ноутбука!
+                // Фоллбэк на текущий контракт, если склейка не вернула данных
+                if (cDay.size() < 50) {
+                    cDay = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_DAY", now.minus(1500, ChronoUnit.DAYS), now);
+                }
+            } else {
+                cDay = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_DAY", now.minus(1500, ChronoUnit.DAYS), now);
+            }
+
             List<Candle> cWeek = IndicatorsEngine.aggregateDaysToWeeks(cDay);
 
-// Расчёт индикаторов для Недели (1W) по агрегированным данным
+            // Неделя (1W)
             pack.tfWeek = IndicatorsEngine.calculateStochastic533(cWeek);
             pack.tfWeekMfi = IndicatorsEngine.calculateMfiDivergenceV2(cWeek, 14);
             pack.tfWeekEma50 = IndicatorsEngine.calculateEma(cWeek, 50);
@@ -59,7 +73,7 @@ public class AssetAnalyticTask implements Runnable {
             pack.tfWeekLevels = IndicatorsEngine.calculatePriceLevels(cWeek, 20);
             pack.tfWeekAtr = IndicatorsEngine.calculateAtr(cWeek, 14);
 
-// Расчёт индикаторов для Дня (1D) по скачанным данным
+            // День (1D)
             pack.tfDay = IndicatorsEngine.calculateStochastic533(cDay);
             pack.tfDayMfi = IndicatorsEngine.calculateMfiDivergenceV2(cDay, 14);
             pack.tfDayEma50 = IndicatorsEngine.calculateEma(cDay, 50);
@@ -67,10 +81,7 @@ public class AssetAnalyticTask implements Runnable {
             pack.tfDayLevels = IndicatorsEngine.calculatePriceLevels(cDay, 20);
             pack.tfDayAtr = IndicatorsEngine.calculateAtr(cDay, 14);
 
-            // =========================================================================
-            // КОНТУР 2: МЛАДШИЕ ТАЙМФРЕЙМЫ (Берем с БОЕВОГО КОНТРАКТА фьючерса)
-            // =========================================================================
-
+            // КОНТУР 2: МЛАДШИЕ ТАЙМФРЕЙМЫ (строго по боевому контракту combatContractUid)
             // 4 Часа (4h)
             List<Candle> c4h = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_4_HOUR", now.minus(60, ChronoUnit.DAYS), now);
             pack.tf4h = IndicatorsEngine.calculateStochastic533(c4h);
@@ -116,14 +127,16 @@ public class AssetAnalyticTask implements Runnable {
             pack.tf5mLevels = IndicatorsEngine.calculatePriceLevels(c5m, 20);
             pack.tf5mAtr = IndicatorsEngine.calculateAtr(c5m, 14);
 
-            // Безопасный проброс результатов в JavaFX UI thread
+            final int finalDayCount = cDay.size();
+            final int finalWeekCount = cWeek.size();
+
             Platform.runLater(() -> {
                 mainApp.updateUiWithPackage(pack);
-                aiArea.setText("Двухконтурный расчет завершен без гэпов экспирации!\nВсе таймфреймы получили EMA 50 и EMA 200.");
+                aiArea.setText("Данные успешно пересчитаны и загружены (склеено дневных свечей: " + finalDayCount + ", недельных: " + finalWeekCount + "). Выберите сценарий и задайте вопрос Копайлоту.");
             });
 
         } catch (Exception e) {
-            Platform.runLater(() -> aiArea.setText("Критический сбой в аналитическом потоке: " + e.getMessage()));
+            Platform.runLater(() -> aiArea.setText("Ошибка сети или математического ядра: " + e.getMessage()));
         }
     }
 }

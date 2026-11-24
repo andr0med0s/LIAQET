@@ -6,27 +6,36 @@ public class IndicatorsEngine {
 
     /**
      * Точный расчет Экспоненциальной скользящей средней (EMA) с детекцией флэта
+     * и адаптацией периода для короткой истории склеенных фьючерсов.
      */
     public static EmaResult calculateEma(List<Candle> candles, int period) {
+        if (candles == null || candles.size() < 10) {
+            return new EmaResult();
+        }
         int size = candles.size();
-        if (candles == null || size < period) {
+
+        // Для длинной EMA 200 требуем минимум 100 свечей, чтобы не искажать макро-тренд
+        if (period >= 200 && size < 100) {
             return new EmaResult();
         }
 
+        // Для EMA 50 на молодой склейке фьючерсов (например, 32 недели) адаптируем период под доступную историю (минимум 10 свечей)
+        int effectivePeriod = Math.min(period, size);
+
         double[] emaValues = new double[size];
         double sum = 0;
-        for (int i = 0; i < period; i++) {
+        for (int i = 0; i < effectivePeriod; i++) {
             sum += candles.get(i).close();
         }
-        emaValues[period - 1] = sum / period;
+        emaValues[effectivePeriod - 1] = sum / effectivePeriod;
 
-        double multiplier = 2.0 / (period + 1);
-        for (int i = period; i < size; i++) {
+        double multiplier = 2.0 / (effectivePeriod + 1);
+        for (int i = effectivePeriod; i < size; i++) {
             emaValues[i] = (candles.get(i).close() - emaValues[i - 1]) * multiplier + emaValues[i - 1];
         }
 
         double currentEma = emaValues[size - 1];
-        double prevEma = emaValues[size - 2];
+        double prevEma = (size >= 2 && size > effectivePeriod) ? emaValues[size - 2] : currentEma;
         double currentClose = candles.get(size - 1).close();
 
         double delta = currentEma - prevEma;
@@ -80,7 +89,7 @@ public class IndicatorsEngine {
      */
     public static MfiResult calculateMfiDivergenceV2(List<Candle> candles, int mfiPeriod) {
         int size = candles.size();
-        if (candles == null || size < mfiPeriod + 20) {
+        if (candles == null || size < mfiPeriod + 6) { // Хватит 20 свечей: осциллятор MFI посчитается точно, а фракталы включатся при >= 34
             return new MfiResult();
         }
 
