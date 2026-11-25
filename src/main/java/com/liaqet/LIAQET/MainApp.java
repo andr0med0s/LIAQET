@@ -126,35 +126,59 @@ public class MainApp extends Application {
 
         topBar.getChildren().add(emaToggleBtn); // Добавляем переключатель EMA в верхний тулбар
 
-        ToggleButton autoRadarBtn = new ToggleButton("Радар: ВЫКЛ");
-        autoRadarBtn.setStyle("-fx-background-color: #21262d; -fx-text-fill: #8b949e; -fx-border-color: #30363d; -fx-font-weight: bold;");
+        ComboBox<String> radarIntervalCombo = new ComboBox<>();
+        radarIntervalCombo.getItems().addAll("Радар: ВЫКЛ", "Радар: 1 мин", "Радар: 5 мин", "Радар: 15 мин");
+        radarIntervalCombo.setValue("Радар: ВЫКЛ");
+        radarIntervalCombo.setStyle("-fx-background-color: #21262d; -fx-text-fill: #8b949e; -fx-border-color: #30363d; -fx-font-weight: bold;");
 
-        autoRefreshTimeline = new javafx.animation.Timeline(
-                new javafx.animation.KeyFrame(javafx.util.Duration.seconds(60), event -> {
-                    String currentFigi = controller.getCurrentActiveFigi();
-                    controller.handleRefreshAction(currentFigi, aiResponseArea);
-                })
-        );
-        autoRefreshTimeline.setCycleCount(javafx.animation.Animation.INDEFINITE);
-
-        autoRadarBtn.selectedProperty().addListener((obs, oldVal, isEnabled) -> {
-            if (isEnabled) {
-                lastAlertSignature = ""; // Сбрасываем кэш сигнала при включении
-                autoRadarBtn.setText("Радар: 1 мин ●");
-                autoRadarBtn.setStyle("-fx-background-color: #162436; -fx-text-fill: #00ff96; -fx-border-color: #00ff96; -fx-font-weight: bold;");
-                autoRefreshTimeline.play();
-                // === ТОЛЬКО ДЛЯ ТЕСТА: мгновенная проверка звука при включении радара ===
-                // SoundAlertService.playStrongSignalAlert(true);
-                // ========================================================================
-                aiResponseArea.setText("[АВТО-РАДАР АКТИВИРОВАН] Терминал обновляет данные каждые 60 сек и подаст звуковой сигнал при появлении ★ СИЛЬНЫЙ BUY/SELL.");
-            } else {
-                autoRadarBtn.setText("Радар: ВЫКЛ");
-                autoRadarBtn.setStyle("-fx-background-color: #21262d; -fx-text-fill: #8b949e; -fx-border-color: #30363d; -fx-font-weight: bold;");
-                autoRefreshTimeline.stop();
+        radarIntervalCombo.setButtonCell(new ListCell<>() {
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setText("");
+                } else {
+                    setText(item);
+                    boolean active = !item.contains("ВЫКЛ");
+                    setStyle(active
+                            ? "-fx-text-fill: #00ff96; -fx-background-color: #162436; -fx-font-weight: bold;"
+                            : "-fx-text-fill: #8b949e; -fx-background-color: #21262d; -fx-font-weight: bold;");
+                }
             }
         });
 
-        topBar.getChildren().add(autoRadarBtn);
+        radarIntervalCombo.valueProperty().addListener((obs, oldVal, newVal) -> {
+            if (autoRefreshTimeline != null) {
+                autoRefreshTimeline.stop();
+            }
+            if (newVal == null || newVal.contains("ВЫКЛ")) {
+                radarIntervalCombo.setStyle("-fx-background-color: #21262d; -fx-border-color: #30363d; -fx-font-weight: bold;");
+                return;
+            }
+
+            int seconds = switch (newVal) {
+                case "Радар: 1 мин" -> 60;
+                case "Радар: 5 мин" -> 300;
+                case "Радар: 15 мин" -> 900;
+                default -> 60;
+            };
+
+            lastAlertSignature = "";
+            radarIntervalCombo.setStyle("-fx-background-color: #162436; -fx-border-color: #00ff96; -fx-font-weight: bold;");
+
+            autoRefreshTimeline = new javafx.animation.Timeline(
+                    new javafx.animation.KeyFrame(javafx.util.Duration.seconds(seconds), event -> {
+                        String currentFigi = controller.getCurrentActiveFigi();
+                        controller.handleRefreshAction(currentFigi, aiResponseArea, true); // true = тихое обновление без затирания текста
+                    })
+            );
+            autoRefreshTimeline.setCycleCount(javafx.animation.Animation.INDEFINITE);
+            autoRefreshTimeline.play();
+
+            aiResponseArea.setText("[АВТО-РАДАР: " + newVal.replace("Радар: ", "") + "] Фоновый мониторинг запущен. Таблица обновляется тихо, звуковой сигнал сработает при появлении ★ СИЛЬНЫЙ BUY/SELL.");
+        });
+
+        topBar.getChildren().add(radarIntervalCombo);
 
 
         // Сборка центральной панели

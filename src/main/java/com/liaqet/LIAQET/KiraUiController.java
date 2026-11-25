@@ -24,11 +24,37 @@ public class KiraUiController {
     }
 
     public void handleRefreshAction(String figi, TextArea aiResponseArea) {
+        handleRefreshAction(figi, aiResponseArea, false);
+    }
+
+    public void handleRefreshAction(String figi, TextArea aiResponseArea, boolean silentMode) {
         if (figi != null && !figi.isEmpty()) {
             this.currentActiveFigi = figi;
             updateFavButtonState(mainApp.getFavBtn());
-            aiResponseArea.setText("Пересчет квантового ядра под новый инструмент...\nЗапрос отправлен к Т-Банку.");
-            executeAnalysis(figi, aiResponseArea);
+            if (!silentMode) {
+                aiResponseArea.setText("Пересчет квантового ядра под новый инструмент...\nЗапрос отправлен к Т-Банку.");
+            }
+            executeAnalysis(figi, silentMode ? null : aiResponseArea, silentMode);
+        }
+    }
+
+    public void executeAnalysis(String figi, TextArea aiResponseArea) {
+        executeAnalysis(figi, aiResponseArea, false);
+    }
+
+    public void executeAnalysis(String figi, TextArea aiResponseArea, boolean silentMode) {
+        String token = ConfigLoader.getToken();
+        if (token != null && !token.isEmpty()) {
+            InstrumentItem asset = (currentlySelectedAsset != null)
+                    ? currentlySelectedAsset
+                    : new InstrumentItem("Актив", figi, figi, "share", "");
+
+            mainApp.getAssetNameLabel().setText("АКТИВ: " + asset.name() + " [" + asset.ticker() + "]");
+
+            AssetAnalyticTask analyticTask = new AssetAnalyticTask(token, asset, mainApp, aiResponseArea, silentMode);
+            Thread backgroundThread = new Thread(analyticTask);
+            backgroundThread.setDaemon(true);
+            backgroundThread.start();
         }
     }
 
@@ -297,22 +323,6 @@ public class KiraUiController {
         } else {
             favBtn.setText("[-] Добавить");
             favBtn.setStyle("-fx-background-color: #1f5326; -fx-text-fill: #9effa6; -fx-font-weight: bold;");
-        }
-    }
-
-    public void executeAnalysis(String figi, TextArea aiResponseArea) {
-        String token = ConfigLoader.getToken();
-        if (token != null && !token.isEmpty()) {
-            InstrumentItem asset = (currentlySelectedAsset != null)
-                    ? currentlySelectedAsset
-                    : new InstrumentItem("Актив", figi, figi, "share", "");
-
-            mainApp.getAssetNameLabel().setText("АКТИВ: " + asset.name() + " [" + asset.ticker() + "]");
-
-            AssetAnalyticTask analyticTask = new AssetAnalyticTask(token, asset, mainApp, aiResponseArea);
-            Thread backgroundThread = new Thread(analyticTask);
-            backgroundThread.setDaemon(true);
-            backgroundThread.start();
         }
     }
 
