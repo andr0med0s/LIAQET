@@ -86,12 +86,13 @@ public class IndicatorsEngine {
 
     /**
      * Настоящий TradingView MFI Divergence v2 движок с фрактальным поиском пиков (плечо 5 свечей)
+     * и выгрузкой координат пивотов для оценки силы дивергенции.
      */
     public static MfiResult calculateMfiDivergenceV2(List<Candle> candles, int mfiPeriod) {
-        int size = candles.size();
-        if (candles == null || size < mfiPeriod + 6) { // Хватит 20 свечей: осциллятор MFI посчитается точно, а фракталы включатся при >= 34
+        if (candles == null || candles.size() < mfiPeriod + 6) {
             return new MfiResult();
         }
+        int size = candles.size();
 
         double[] typicalPrices = new double[size];
         double[] moneyFlow = new double[size];
@@ -115,6 +116,9 @@ public class IndicatorsEngine {
 
         // Шаг 3: Математический поиск Pivot Points (Фракталов) плечом в 5 свечей
         String divType = "NONE";
+        double prevMfi = 0.0, currMfi = 0.0, prevPrice = 0.0, currPrice = 0.0;
+        int barsBetween = 0;
+
         int current = size - 1;
         int leftLeft = 5;
 
@@ -150,7 +154,14 @@ public class IndicatorsEngine {
         if (currentPivotHighIdx != -1 && prevPivotHighIdx != -1) {
             if (candles.get(currentPivotHighIdx).high() > candles.get(prevPivotHighIdx).high() &&
                     mfi[currentPivotHighIdx] < mfi[prevPivotHighIdx]) {
-                if (current - currentPivotHighIdx <= 8) divType = "BEARISH";
+                if (current - currentPivotHighIdx <= 8) {
+                    divType = "BEARISH";
+                    prevMfi = mfi[prevPivotHighIdx];
+                    currMfi = mfi[currentPivotHighIdx];
+                    prevPrice = candles.get(prevPivotHighIdx).high();
+                    currPrice = candles.get(currentPivotHighIdx).high();
+                    barsBetween = currentPivotHighIdx - prevPivotHighIdx;
+                }
             }
         }
 
@@ -186,11 +197,18 @@ public class IndicatorsEngine {
         if (currentPivotLowIdx != -1 && prevPivotLowIdx != -1 && divType.equals("NONE")) {
             if (candles.get(currentPivotLowIdx).low() < candles.get(prevPivotLowIdx).low() &&
                     mfi[currentPivotLowIdx] > mfi[prevPivotLowIdx]) {
-                if (current - currentPivotLowIdx <= 8) divType = "BULLISH";
+                if (current - currentPivotLowIdx <= 8) {
+                    divType = "BULLISH";
+                    prevMfi = mfi[prevPivotLowIdx];
+                    currMfi = mfi[currentPivotLowIdx];
+                    prevPrice = candles.get(prevPivotLowIdx).low();
+                    currPrice = candles.get(currentPivotLowIdx).low();
+                    barsBetween = currentPivotLowIdx - prevPivotLowIdx;
+                }
             }
         }
 
-        return new MfiResult(mfi[current], divType);
+        return new MfiResult(mfi[current], divType, prevMfi, currMfi, prevPrice, currPrice, barsBetween);
     }
 
     /**

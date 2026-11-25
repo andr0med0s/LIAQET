@@ -41,3 +41,4 @@ src/main/resources/config.properties
 copilot_journal.txt
 latest_market_snapshot.md
 favorites.json
+cache/

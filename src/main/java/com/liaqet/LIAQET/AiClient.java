@@ -134,6 +134,19 @@ public class AiClient {
             return "Нет данных / низкая ликвидность на таймфрейме.";
         }
         double atrPercent = (s.levels().currentPrice() > 0) ? (s.atr() / s.levels().currentPrice()) * 100.0 : 0.0;
+
+        String divDetails = s.mfi().divergenceType();
+        if (!"NONE".equals(divDetails) && s.mfi().barsBetween() > 0) {
+            double mfiDiff = s.mfi().currPivotMfi() - s.mfi().prevPivotMfi();
+            divDetails = String.format(
+                    "%s [Пивоты MFI: %.0f -> %.0f (%+.0f п.) | Цена пивотов: %.2f -> %.2f | Разрыв: %d баров]",
+                    s.mfi().divergenceType(),
+                    s.mfi().prevPivotMfi(), s.mfi().currPivotMfi(), mfiDiff,
+                    s.mfi().prevPivotPrice(), s.mfi().currPivotPrice(),
+                    s.mfi().barsBetween()
+            );
+        }
+
         return String.format(
                 "- Цена: %.2f | Канал 20 свечей: [Low: %.2f .. High: %.2f] (Позиция: %.0f%%) | ATR(14): %.2f (%.2f%%)\n" +
                         "- EMA50: %.2f (откл: %+.2f%%, тренд: %s) | EMA200: %.2f (откл: %+.2f%%)\n" +
@@ -144,7 +157,7 @@ public class AiClient {
                 s.ema50().value(), s.ema50().distancePercent(), s.ema50().trendDirection(),
                 s.ema200().value(), s.ema200().distancePercent(),
                 s.stoch().k(), s.stoch().d(),
-                s.mfi().value(), s.mfi().divergenceType()
+                s.mfi().value(), divDetails
         );
     }
 

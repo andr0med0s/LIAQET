@@ -242,15 +242,36 @@ public class TInvestClient {
     }
 
     /**
-     * Загружает и склеивает многолетнюю историю дневных свечей по всем контрактам базового актива (NG, BR, Si, SO и др.).
-     * Применяет Back-adjustment (сдвиг истории на величину гэпа при смене контракта), чтобы EMA/MFI/Stochastic не искажались.
+     * Загружает и склеивает многолетнюю историю дневных свечей по всем контрактам базового актива.
+     * Использует локальный дисковый кэш (cache/stitched_<ASSET>.json) и докачивает только свежие данные.
      */
     public List<Candle> fetchStitchedFutureDayCandles(String basicAsset, Instant from, Instant to) {
-        List<Candle> stitchedDaily = new ArrayList<>();
-        if (basicAsset == null || basicAsset.isEmpty()) return stitchedDaily;
+        if (basicAsset == null || basicAsset.isEmpty()) return new ArrayList<>();
+        String cleanAsset = basicAsset.trim().toUpperCase();
+
+        // 1. Загружаем сохранённый архив с диска
+        List<Candle> stitchedDaily = loadStitchedCache(cleanAsset);
+        Instant fetchStart = from;
+
+        if (stitchedDaily.size() > 10) {
+            // Отрезаем последние 4 дня, чтобы безопасно пересчитать актуальный хвост текущего контракта
+            Instant cutoff = to.minus(4, java.time.temporal.ChronoUnit.DAYS);
+            stitchedDaily.removeIf(c -> !c.time().isBefore(cutoff));
+
+            if (!stitchedDaily.isEmpty()) {
+                fetchStart = stitchedDaily.get(stitchedDaily.size() - 1).time();
+                System.out.println("[Кэш склейки] Загружено из cache/stitched_" + cleanAsset + ".json: " + stitchedDaily.size() + " свечей. Докачиваем хвост с " + fetchStart);
+            }
+        }
+
+        // Если хвост уже актуален (меньше 4 часов с последней свечи) — возвращаем кэш без лишних запросов
+        if (!stitchedDaily.isEmpty() && fetchStart.isAfter(to.minus(4, java.time.temporal.ChronoUnit.HOURS))) {
+            return stitchedDaily;
+        }
+
+        int initialSize = stitchedDaily.size();
 
         try {
-            // 1. Запрашиваем все фьючерсы (включая архивные истёкшие контракты)
             JSONObject reqBody = new JSONObject();
             reqBody.put("instrumentStatus", "INSTRUMENT_STATUS_ALL");
 
@@ -281,24 +302,21 @@ public class TInvestClient {
                 String expStr = f.optString("expirationDate", "");
                 String asset = f.optString("basicAsset", "").toUpperCase().trim();
 
-                // Фильтруем либо по точному совпадению basicAsset, либо по началу тикера (например, NG* или NR*)
-                boolean matchesAsset = asset.equals(basicAsset.toUpperCase()) || ticker.startsWith(basicAsset.toUpperCase());
+                boolean matchesAsset = asset.equals(cleanAsset) || ticker.startsWith(cleanAsset);
 
                 if (matchesAsset && !expStr.isEmpty() && !ticker.endsWith("F")) {
                     Instant exp = Instant.parse(expStr);
-                    if (exp.isAfter(from)) {
+                    if (exp.isAfter(fetchStart)) {
                         chain.add(new FutureMeta(f.getString("uid"), ticker, exp));
                     }
                 }
             }
 
-            // Сортируем контракты по дате экспирации от старых к новым
             chain.sort(Comparator.comparing(FutureMeta::expiration));
-            System.out.println("[Склейка фьючерсов] Найдено контрактов в цепочке " + basicAsset + ": " + chain.size());
+            System.out.println("[Склейка фьючерсов] Активных контрактов для дозагрузки (" + cleanAsset + "): " + chain.size());
 
-            Instant windowStart = from;
+            Instant windowStart = fetchStart;
 
-            // 2. Последовательно качаем дневные свечи по активным окнам каждого контракта
             for (FutureMeta meta : chain) {
                 Instant windowEnd = meta.expiration().isBefore(to) ? meta.expiration() : to;
                 if (!windowStart.isBefore(windowEnd)) continue;
@@ -306,28 +324,29 @@ public class TInvestClient {
                 List<Candle> chunk = fetchCandles(meta.uid(), "CANDLE_INTERVAL_DAY", windowStart, windowEnd);
 
                 if (!chunk.isEmpty()) {
-                    // Убираем дубликаты на стыке дней, если предыдущий контракт закрылся тем же днём
                     if (!stitchedDaily.isEmpty()) {
                         Instant lastTime = stitchedDaily.get(stitchedDaily.size() - 1).time();
                         chunk.removeIf(c -> !c.time().isAfter(lastTime));
                     }
 
-                    // 3. Back-adjustment: сдвигаем прошлую историю на разницу цен (контанго/бэквордацию)
+                    // Back-adjustment на стыке архива и новой порции свечей
                     if (!chunk.isEmpty() && !stitchedDaily.isEmpty()) {
                         double prevClose = stitchedDaily.get(stitchedDaily.size() - 1).close();
                         double nextOpen = chunk.get(0).open();
                         double delta = nextOpen - prevClose;
 
-                        for (int j = 0; j < stitchedDaily.size(); j++) {
-                            Candle old = stitchedDaily.get(j);
-                            stitchedDaily.set(j, new Candle(
-                                    old.time(),
-                                    old.open() + delta,
-                                    old.high() + delta,
-                                    old.low() + delta,
-                                    old.close() + delta,
-                                    old.volume()
-                            ));
+                        if (Math.abs(delta) > 1e-9) {
+                            for (int j = 0; j < stitchedDaily.size(); j++) {
+                                Candle old = stitchedDaily.get(j);
+                                stitchedDaily.set(j, new Candle(
+                                        old.time(),
+                                        old.open() + delta,
+                                        old.high() + delta,
+                                        old.low() + delta,
+                                        old.close() + delta,
+                                        old.volume()
+                                ));
+                            }
                         }
                     }
 
@@ -335,8 +354,12 @@ public class TInvestClient {
                     windowStart = windowEnd;
                 }
 
-                // Небольшая пауза, чтобы не упереться в лимиты unary-запросов Т-Инвестиций
-                Thread.sleep(80);
+                Thread.sleep(60);
+            }
+
+            // Сохраняем обновлённый кэш на диск, если добавились новые свечи
+            if (stitchedDaily.size() > initialSize) {
+                saveStitchedCache(cleanAsset, stitchedDaily);
             }
 
         } catch (Exception e) {
@@ -344,5 +367,57 @@ public class TInvestClient {
         }
 
         return stitchedDaily;
+    }
+
+    private List<Candle> loadStitchedCache(String basicAsset) {
+        List<Candle> list = new ArrayList<>();
+        try {
+            java.nio.file.Path path = java.nio.file.Paths.get("cache", "stitched_" + basicAsset + ".json");
+            if (!java.nio.file.Files.exists(path)) return list;
+
+            String raw = java.nio.file.Files.readString(path, java.nio.charset.StandardCharsets.UTF_8);
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                list.add(new Candle(
+                        Instant.parse(o.getString("t")),
+                        o.getDouble("o"),
+                        o.getDouble("h"),
+                        o.getDouble("l"),
+                        o.getDouble("c"),
+                        o.getLong("v")
+                ));
+            }
+        } catch (Exception e) {
+            System.err.println("[Кэш склейки] Не удалось прочитать кэш для " + basicAsset + ": " + e.getMessage());
+        }
+        return list;
+    }
+
+    private void saveStitchedCache(String basicAsset, List<Candle> candles) {
+        try {
+            java.nio.file.Path dir = java.nio.file.Paths.get("cache");
+            if (!java.nio.file.Files.exists(dir)) {
+                java.nio.file.Files.createDirectories(dir);
+            }
+
+            JSONArray arr = new JSONArray();
+            for (Candle c : candles) {
+                JSONObject o = new JSONObject();
+                o.put("t", c.time().toString());
+                o.put("o", c.open());
+                o.put("h", c.high());
+                o.put("l", c.low());
+                o.put("c", c.close());
+                o.put("v", c.volume());
+                arr.put(o);
+            }
+
+            java.nio.file.Path path = dir.resolve("stitched_" + basicAsset + ".json");
+            java.nio.file.Files.writeString(path, arr.toString(), java.nio.charset.StandardCharsets.UTF_8);
+            System.out.println("[Кэш склейки] Архив сохранён: " + path + " (" + candles.size() + " свечей)");
+        } catch (Exception e) {
+            System.err.println("[Кэш склейки] Ошибка сохранения кэша для " + basicAsset + ": " + e.getMessage());
+        }
     }
 }

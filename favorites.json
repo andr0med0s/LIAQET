@@ -3,24 +3,35 @@
     "uid": "BBG004S684M6",
     "ticker": "SIBN",
     "name": "Газпром нефть",
+    "basicAsset": "",
     "type": "share"
   },
   {
     "uid": "daec8431-276f-4f46-8b89-41d030e92197",
     "ticker": "SOH7",
     "name": "SIBN-3.27 Газпром нефть",
+    "basicAsset": "SO",
     "type": "futures"
   },
   {
     "uid": "3023e309-8bde-4414-9ae5-8d6c92171ac8",
     "ticker": "SOZ6",
     "name": "SIBN-12.26 Газпром нефть",
+    "basicAsset": "SO",
     "type": "futures"
   },
   {
     "uid": "d8c63601-f9f1-4c2d-84b6-8e1dd888ebe3",
     "ticker": "NRX6",
     "name": "NGM-11.26 Природный газ (микро)",
+    "basicAsset": "NR",
+    "type": "futures"
+  },
+  {
+    "uid": "057fb154-4ee9-4b65-ad20-d97ef3a24683",
+    "ticker": "NRZ6",
+    "name": "NGM-12.26 Природный газ (микро)",
+    "basicAsset": "",
     "type": "futures"
   }
 ]
