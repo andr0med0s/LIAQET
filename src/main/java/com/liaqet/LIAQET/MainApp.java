@@ -36,6 +36,8 @@ public class MainApp extends Application {
 
     private int currentEmaPeriod = 50; // По умолчанию используем EMA 50
     private String selectedPriorityDirection = "AUTO"; // "AUTO", "LONG" или "SHORT"
+    private javafx.animation.Timeline autoRefreshTimeline;
+    private String lastAlertSignature = ""; // Защита от повторного писка на одном и том же сигнале
 
     @Override
     public void start(Stage primaryStage) {
@@ -123,6 +125,36 @@ public class MainApp extends Application {
         topBar.getChildren().add(4, searchBtn);
 
         topBar.getChildren().add(emaToggleBtn); // Добавляем переключатель EMA в верхний тулбар
+
+        ToggleButton autoRadarBtn = new ToggleButton("Радар: ВЫКЛ");
+        autoRadarBtn.setStyle("-fx-background-color: #21262d; -fx-text-fill: #8b949e; -fx-border-color: #30363d; -fx-font-weight: bold;");
+
+        autoRefreshTimeline = new javafx.animation.Timeline(
+                new javafx.animation.KeyFrame(javafx.util.Duration.seconds(60), event -> {
+                    String currentFigi = controller.getCurrentActiveFigi();
+                    controller.handleRefreshAction(currentFigi, aiResponseArea);
+                })
+        );
+        autoRefreshTimeline.setCycleCount(javafx.animation.Animation.INDEFINITE);
+
+        autoRadarBtn.selectedProperty().addListener((obs, oldVal, isEnabled) -> {
+            if (isEnabled) {
+                lastAlertSignature = ""; // Сбрасываем кэш сигнала при включении
+                autoRadarBtn.setText("Радар: 1 мин ●");
+                autoRadarBtn.setStyle("-fx-background-color: #162436; -fx-text-fill: #00ff96; -fx-border-color: #00ff96; -fx-font-weight: bold;");
+                autoRefreshTimeline.play();
+                // === ТОЛЬКО ДЛЯ ТЕСТА: мгновенная проверка звука при включении радара ===
+                // SoundAlertService.playStrongSignalAlert(true);
+                // ========================================================================
+                aiResponseArea.setText("[АВТО-РАДАР АКТИВИРОВАН] Терминал обновляет данные каждые 60 сек и подаст звуковой сигнал при появлении ★ СИЛЬНЫЙ BUY/SELL.");
+            } else {
+                autoRadarBtn.setText("Радар: ВЫКЛ");
+                autoRadarBtn.setStyle("-fx-background-color: #21262d; -fx-text-fill: #8b949e; -fx-border-color: #30363d; -fx-font-weight: bold;");
+                autoRefreshTimeline.stop();
+            }
+        });
+
+        topBar.getChildren().add(autoRadarBtn);
 
 
         // Сборка центральной панели
@@ -356,6 +388,56 @@ public class MainApp extends Application {
             renderGridRow(1, "30 Мин (30m)", lp.tf30m, lp.getEmaForTimeframe("30M", currentEmaPeriod), lp.tf30mMfi);
             renderGridRow(2, "15 Мин (15m)", lp.tf15m, lp.getEmaForTimeframe("15M", currentEmaPeriod), lp.tf15mMfi);
             renderGridRow(3, "5 Мин (5m)  ", lp.tf5m, lp.getEmaForTimeframe("5M", currentEmaPeriod), lp.tf5mMfi);
+        }
+
+        checkAndAlertStrongSignals(selectedGroup, lp);
+    }
+
+    private void checkAndAlertStrongSignals(String selectedGroup, IndicatorPackage lp) {
+        String[] tfNames;
+        StochasticResult[] stochs;
+        EmaResult[] emas;
+        MfiResult[] mfis;
+
+        if (selectedGroup.contains("1 группа")) {
+            tfNames = new String[]{"1W", "1D", "4H"};
+            stochs = new StochasticResult[]{lp.tfWeek, lp.tfDay, lp.tf4h};
+            emas = new EmaResult[]{lp.getEmaForTimeframe("WEEK", currentEmaPeriod), lp.getEmaForTimeframe("DAY", currentEmaPeriod), lp.getEmaForTimeframe("4H", currentEmaPeriod)};
+            mfis = new MfiResult[]{lp.tfWeekMfi, lp.tfDayMfi, lp.tf4hMfi};
+        } else if (selectedGroup.contains("2 группа")) {
+            tfNames = new String[]{"4H", "1H", "30M"};
+            stochs = new StochasticResult[]{lp.tf4h, lp.tf1h, lp.tf30m};
+            emas = new EmaResult[]{lp.getEmaForTimeframe("4H", currentEmaPeriod), lp.getEmaForTimeframe("1H", currentEmaPeriod), lp.getEmaForTimeframe("30M", currentEmaPeriod)};
+            mfis = new MfiResult[]{lp.tf4hMfi, lp.tf1hMfi, lp.tf30mMfi};
+        } else {
+            tfNames = new String[]{"30M", "15M", "5M"};
+            stochs = new StochasticResult[]{lp.tf30m, lp.tf15m, lp.tf5m};
+            emas = new EmaResult[]{lp.getEmaForTimeframe("30M", currentEmaPeriod), lp.getEmaForTimeframe("15M", currentEmaPeriod), lp.getEmaForTimeframe("5M", currentEmaPeriod)};
+            mfis = new MfiResult[]{lp.tf30mMfi, lp.tf15mMfi, lp.tf5mMfi};
+        }
+
+        StringBuilder foundStrong = new StringBuilder();
+        boolean isBullish = true;
+
+        for (int i = 0; i < 3; i++) {
+            if (stochs[i].isError() || emas[i].isError() || mfis[i].isError()) continue;
+            SignalEngine.StrategySignal sig = SignalEngine.generateSignal(stochs[i], emas[i], mfis[i]);
+            if (sig.text().contains("СИЛЬНЫЙ")) {
+                foundStrong.append(tfNames[i]).append(": ").append(sig.text()).append(" | ");
+                isBullish = sig.text().contains("BUY");
+            }
+        }
+
+        String activeTicker = (controller.getCurrentlySelectedAsset() != null) ? controller.getCurrentlySelectedAsset().ticker() : "";
+        String currentSignature = activeTicker + "_" + foundStrong;
+
+        if (foundStrong.length() > 0 && !currentSignature.equals(lastAlertSignature)) {
+            lastAlertSignature = currentSignature;
+            SoundAlertService.playStrongSignalAlert(isBullish);
+            String timeStr = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"));
+            aiResponseArea.setText("🔔 [" + timeStr + "] ОБНАРУЖЕН СИЛЬНЫЙ СИГНАЛ ПО " + activeTicker + "!\n" + foundStrong + "\n\nМожешь нажать [📋 В Cherry Studio], чтобы Анара сразу проверила сетап.");
+        } else if (foundStrong.length() == 0) {
+            lastAlertSignature = ""; // Сигнал ушёл — разрешаем сработать при появлении нового
         }
     }
 
