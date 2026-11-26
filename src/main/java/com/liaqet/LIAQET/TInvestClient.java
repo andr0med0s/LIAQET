@@ -242,10 +242,10 @@ public class TInvestClient {
     }
 
     /**
-     * Загружает и склеивает многолетнюю историю дневных свечей по всем контрактам базового актива.
-     * Использует локальный дисковый кэш (cache/stitched_<ASSET>.json) и докачивает только свежие данные.
+     * Загружает и склеивает многолетнюю историю дневных свечей по всем контрактам базового актива,
+     * привязывая актуальный хвост строго к текущему боевому контракту (combatContractUid) через Back-adjustment.
      */
-    public List<Candle> fetchStitchedFutureDayCandles(String basicAsset, Instant from, Instant to) {
+    public List<Candle> fetchStitchedFutureDayCandles(String basicAsset, String combatContractUid, Instant from, Instant to) {
         if (basicAsset == null || basicAsset.isEmpty()) return new ArrayList<>();
         String cleanAsset = basicAsset.trim().toUpperCase();
 
@@ -254,8 +254,8 @@ public class TInvestClient {
         Instant fetchStart = from;
 
         if (stitchedDaily.size() > 10) {
-            // Отрезаем последние 4 дня, чтобы безопасно пересчитать актуальный хвост текущего контракта
-            Instant cutoff = to.minus(4, java.time.temporal.ChronoUnit.DAYS);
+            // Отрезаем последние 10 дней, чтобы гарантированно перезаписать зону экспирации свежим боевым контрактом
+            Instant cutoff = to.minus(10, java.time.temporal.ChronoUnit.DAYS);
             stitchedDaily.removeIf(c -> !c.time().isBefore(cutoff));
 
             if (!stitchedDaily.isEmpty()) {
@@ -264,100 +264,94 @@ public class TInvestClient {
             }
         }
 
-        // Если хвост уже актуален (меньше 4 часов с последней свечи) — возвращаем кэш без лишних запросов
-        if (!stitchedDaily.isEmpty() && fetchStart.isAfter(to.minus(4, java.time.temporal.ChronoUnit.HOURS))) {
+        // Если хвост свежий (меньше 2 часов с последней свечи) — возвращаем кэш
+        if (!stitchedDaily.isEmpty() && fetchStart.isAfter(to.minus(2, java.time.temporal.ChronoUnit.HOURS))) {
             return stitchedDaily;
         }
 
         int initialSize = stitchedDaily.size();
+        // Архивную цепочку контрактов ведём до (to - 7 дней), а последнюю неделю забираем строго из боевого combatContractUid
+        Instant archiveLimit = to.minus(7, java.time.temporal.ChronoUnit.DAYS);
 
         try {
-            JSONObject reqBody = new JSONObject();
-            reqBody.put("instrumentStatus", "INSTRUMENT_STATUS_ALL");
+            if (fetchStart.isBefore(archiveLimit)) {
+                JSONObject reqBody = new JSONObject();
+                reqBody.put("instrumentStatus", "INSTRUMENT_STATUS_ALL");
 
-            String futuresUrl = BASE_URL + "/tinkoff.public.invest.api.contract.v1.InstrumentsService/Futures";
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(futuresUrl))
-                    .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + token)
-                    .POST(HttpRequest.BodyPublishers.ofString(reqBody.toString()))
-                    .build();
+                String futuresUrl = BASE_URL + "/tinkoff.public.invest.api.contract.v1.InstrumentsService/Futures";
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(futuresUrl))
+                        .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + token)
+                        .POST(HttpRequest.BodyPublishers.ofString(reqBody.toString()))
+                        .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) {
-                System.err.println("[Склейка фьючерсов] Ошибка получения списка контрактов: " + response.statusCode());
-                return stitchedDaily;
-            }
+                HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() == 200) {
+                    JSONObject json = new JSONObject(response.body());
+                    if (json.has("instruments")) {
+                        JSONArray arr = json.getJSONArray("instruments");
+                        record FutureMeta(String uid, String ticker, Instant expiration) {}
+                        List<FutureMeta> chain = new ArrayList<>();
 
-            JSONObject json = new JSONObject(response.body());
-            if (!json.has("instruments")) return stitchedDaily;
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject f = arr.getJSONObject(i);
+                            String ticker = f.optString("ticker", "").toUpperCase().trim();
+                            String expStr = f.optString("expirationDate", "");
+                            String asset = f.optString("basicAsset", "").toUpperCase().trim();
 
-            JSONArray arr = json.getJSONArray("instruments");
-            record FutureMeta(String uid, String ticker, Instant expiration) {}
-            List<FutureMeta> chain = new ArrayList<>();
+                            boolean matchesAsset = asset.equals(cleanAsset) || ticker.startsWith(cleanAsset);
 
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject f = arr.getJSONObject(i);
-                String ticker = f.optString("ticker", "").toUpperCase().trim();
-                String expStr = f.optString("expirationDate", "");
-                String asset = f.optString("basicAsset", "").toUpperCase().trim();
-
-                boolean matchesAsset = asset.equals(cleanAsset) || ticker.startsWith(cleanAsset);
-
-                if (matchesAsset && !expStr.isEmpty() && !ticker.endsWith("F")) {
-                    Instant exp = Instant.parse(expStr);
-                    if (exp.isAfter(fetchStart)) {
-                        chain.add(new FutureMeta(f.getString("uid"), ticker, exp));
-                    }
-                }
-            }
-
-            chain.sort(Comparator.comparing(FutureMeta::expiration));
-            System.out.println("[Склейка фьючерсов] Активных контрактов для дозагрузки (" + cleanAsset + "): " + chain.size());
-
-            Instant windowStart = fetchStart;
-
-            for (FutureMeta meta : chain) {
-                Instant windowEnd = meta.expiration().isBefore(to) ? meta.expiration() : to;
-                if (!windowStart.isBefore(windowEnd)) continue;
-
-                List<Candle> chunk = fetchCandles(meta.uid(), "CANDLE_INTERVAL_DAY", windowStart, windowEnd);
-
-                if (!chunk.isEmpty()) {
-                    if (!stitchedDaily.isEmpty()) {
-                        Instant lastTime = stitchedDaily.get(stitchedDaily.size() - 1).time();
-                        chunk.removeIf(c -> !c.time().isAfter(lastTime));
-                    }
-
-                    // Back-adjustment на стыке архива и новой порции свечей
-                    if (!chunk.isEmpty() && !stitchedDaily.isEmpty()) {
-                        double prevClose = stitchedDaily.get(stitchedDaily.size() - 1).close();
-                        double nextOpen = chunk.get(0).open();
-                        double delta = nextOpen - prevClose;
-
-                        if (Math.abs(delta) > 1e-9) {
-                            for (int j = 0; j < stitchedDaily.size(); j++) {
-                                Candle old = stitchedDaily.get(j);
-                                stitchedDaily.set(j, new Candle(
-                                        old.time(),
-                                        old.open() + delta,
-                                        old.high() + delta,
-                                        old.low() + delta,
-                                        old.close() + delta,
-                                        old.volume()
-                                ));
+                            if (matchesAsset && !expStr.isEmpty() && !ticker.endsWith("F")) {
+                                Instant exp = Instant.parse(expStr);
+                                // Берём контракты, которые действовали в период до archiveLimit (с запасом 3 дня до экспирации)
+                                if (exp.minus(3, java.time.temporal.ChronoUnit.DAYS).isAfter(fetchStart)) {
+                                    chain.add(new FutureMeta(f.getString("uid"), ticker, exp));
+                                }
                             }
                         }
+
+                        chain.sort(Comparator.comparing(FutureMeta::expiration));
+                        System.out.println("[Склейка фьючерсов] Архивных контрактов для (" + cleanAsset + "): " + chain.size());
+
+                        Instant windowStart = fetchStart;
+
+                        for (FutureMeta meta : chain) {
+                            if (!windowStart.isBefore(archiveLimit)) break;
+
+                            // Отступаем 3 дня от экспирации, чтобы не ловить неликвидные свечи закрытия контракта
+                            Instant safeExp = meta.expiration().minus(3, java.time.temporal.ChronoUnit.DAYS);
+                            Instant windowEnd = safeExp.isBefore(archiveLimit) ? safeExp : archiveLimit;
+                            if (!windowStart.isBefore(windowEnd)) continue;
+
+                            List<Candle> chunk = fetchCandles(meta.uid(), "CANDLE_INTERVAL_DAY", windowStart, windowEnd);
+                            appendWithBackAdjustment(stitchedDaily, chunk);
+
+                            if (!stitchedDaily.isEmpty()) {
+                                windowStart = stitchedDaily.get(stitchedDaily.size() - 1).time();
+                            }
+                            Thread.sleep(60);
+                        }
                     }
-
-                    stitchedDaily.addAll(chunk);
-                    windowStart = windowEnd;
+                } else {
+                    System.err.println("[Склейка фьючерсов] Ошибка получения списка контрактов: " + response.statusCode());
                 }
-
-                Thread.sleep(60);
             }
 
-            // Сохраняем обновлённый кэш на диск, если добавились новые свечи
+            // 2. ФИНАЛЬНЫЙ ШОВ: Докачиваем актуальный хвост (последние 14 дней -> now) СТРОГО из боевого контракта!
+            if (combatContractUid != null && !combatContractUid.isEmpty()) {
+                Instant combatFrom = stitchedDaily.isEmpty()
+                        ? from
+                        : stitchedDaily.get(stitchedDaily.size() - 1).time().minus(2, java.time.temporal.ChronoUnit.DAYS);
+
+                List<Candle> combatTail = fetchCandles(combatContractUid, "CANDLE_INTERVAL_DAY", combatFrom, to);
+                if (!combatTail.isEmpty()) {
+                    appendWithBackAdjustment(stitchedDaily, combatTail);
+                    System.out.println("[Склейка фьючерсов] Хвост синхронизирован с боевым контрактом (" + combatContractUid + "), последняя цена: " + stitchedDaily.get(stitchedDaily.size() - 1).close());
+                }
+            }
+
+            // Сохраняем обновлённый кэш на диск
             if (stitchedDaily.size() > initialSize) {
                 saveStitchedCache(cleanAsset, stitchedDaily);
             }
@@ -367,6 +361,40 @@ public class TInvestClient {
         }
 
         return stitchedDaily;
+    }
+
+    /**
+     * Вспомогательный метод склейки новой порции свечей к накопленному ряду с коррекцией разрыва (Back-adjustment).
+     */
+    private void appendWithBackAdjustment(List<Candle> target, List<Candle> incoming) {
+        if (incoming == null || incoming.isEmpty()) return;
+
+        if (!target.isEmpty()) {
+            Instant lastTime = target.get(target.size() - 1).time();
+            incoming.removeIf(c -> !c.time().isAfter(lastTime));
+        }
+        if (incoming.isEmpty()) return;
+
+        if (!target.isEmpty()) {
+            double prevClose = target.get(target.size() - 1).close();
+            double nextOpen = incoming.get(0).open();
+            double delta = nextOpen - prevClose;
+
+            if (Math.abs(delta) > 1e-9) {
+                for (int j = 0; j < target.size(); j++) {
+                    Candle old = target.get(j);
+                    target.set(j, new Candle(
+                            old.time(),
+                            old.open() + delta,
+                            old.high() + delta,
+                            old.low() + delta,
+                            old.close() + delta,
+                            old.volume()
+                    ));
+                }
+            }
+        }
+        target.addAll(incoming);
     }
 
     private List<Candle> loadStitchedCache(String basicAsset) {

@@ -52,14 +52,14 @@ public class AssetAnalyticTask implements Runnable {
                 Platform.runLater(() -> {
                     if (!silentMode) aiArea.setText("Запущена квантовая склейка фьючерсов (" + logBase + ") за 4 года...");
                 });
-                cDay = client.fetchStitchedFutureDayCandles(baseCode, now.minus(1500, ChronoUnit.DAYS), now);
+                cDay = client.fetchStitchedFutureDayCandles(baseCode, combatContractUid, now.minus(1500, ChronoUnit.DAYS), now);
 
-                // Если это молодой микро-контракт (например, микро-газ NR) и 200 недель ещё не накопилось — берём историю старшего брата NG
+                // Если это молодой микро-контракт (например, микро-газ NR) и 200 недель ещё не накопилось — берём историю старшего брата NG, но хвост стыкуем с боевым combatContractUid
                 if ("NR".equals(baseCode) && cDay.size() < 1000) {
                     Platform.runLater(() -> {
                         if (!silentMode) aiArea.setText("Добираем многолетнюю историю газа (NG) для недельного контура...");
                     });
-                    List<Candle> ngStitched = client.fetchStitchedFutureDayCandles("NG", now.minus(1500, ChronoUnit.DAYS), now);
+                    List<Candle> ngStitched = client.fetchStitchedFutureDayCandles("NG", combatContractUid, now.minus(1500, ChronoUnit.DAYS), now);
                     if (ngStitched.size() > cDay.size()) {
                         cDay = ngStitched;
                     }
