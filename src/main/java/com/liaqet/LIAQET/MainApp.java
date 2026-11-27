@@ -180,6 +180,10 @@ public class MainApp extends Application {
 
         topBar.getChildren().add(radarIntervalCombo);
 
+        Button signalsScreenerBtn = new Button("📡 Сигналы Т-Инвест");
+        signalsScreenerBtn.setStyle("-fx-background-color: #162436; -fx-text-fill: #58a6ff; -fx-border-color: #1f6feb; -fx-font-weight: bold; -fx-cursor: hand;");
+        signalsScreenerBtn.setOnAction(e -> SignalsWindowBuilder.openSignalsWindow(controller, tickerInput, aiResponseArea));
+        topBar.getChildren().add(signalsScreenerBtn);
 
         // Сборка центральной панели
         VBox centerLayout = new VBox(12);

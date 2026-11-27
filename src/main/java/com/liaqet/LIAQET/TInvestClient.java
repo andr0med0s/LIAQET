@@ -448,4 +448,211 @@ public class TInvestClient {
             System.err.println("[Кэш склейки] Ошибка сохранения кэша для " + basicAsset + ": " + e.getMessage());
         }
     }
+
+    /**
+     * ЭТАП 2 (Задачи 2.1–2.3): Сканирует активные сигналы Т-Инвестиций (SignalService/GetSignals),
+     * сопоставляет акции с ближайшими живыми фьючерсами, считает Stochastic(5,3,3) и канал 20 баров на 1D
+     * и сортирует по выгодности точки входа (BUY — min Stoch 1D, SELL — max Stoch 1D).
+     */
+    public List<SignalPairRow> scanActiveSignalsWithFutures() {
+        List<SignalPairRow> resultRows = new ArrayList<>();
+
+        try {
+            // 1. Получаем активные сигналы (технические и фундаментальные)
+            JSONObject sigReq = new JSONObject();
+            sigReq.put("active", "SIGNAL_STATE_ACTIVE");
+            sigReq.put("strategyType", "STRATEGY_TYPE_UNSPECIFIED");
+            sigReq.put("direction", "SIGNAL_DIRECTION_UNSPECIFIED");
+            JSONObject paging = new JSONObject();
+            paging.put("limit", 100);
+            paging.put("pageNumber", 0);
+            sigReq.put("paging", paging);
+
+            String signalsUrl = BASE_URL + "/tinkoff.public.invest.api.contract.v1.SignalService/GetSignals";
+            HttpRequest sigHttpReq = HttpRequest.newBuilder()
+                    .uri(URI.create(signalsUrl))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString(sigReq.toString()))
+                    .build();
+
+            HttpResponse<String> sigResp = httpClient.send(sigHttpReq, HttpResponse.BodyHandlers.ofString());
+            if (sigResp.statusCode() != 200) {
+                System.err.println("[Скринер сигналов] Ошибка GetSignals: " + sigResp.statusCode() + " -> " + sigResp.body());
+                return resultRows;
+            }
+
+            JSONObject sigJson = new JSONObject(sigResp.body());
+            JSONArray signalsArr = sigJson.optJSONArray("signals");
+            if (signalsArr == null || signalsArr.isEmpty()) {
+                System.out.println("[Скринер сигналов] Активных сигналов сейчас нет.");
+                return resultRows;
+            }
+
+            // 2. Загружаем справочник акций (uid -> ShareMeta)
+            record ShareMeta(String uid, String positionUid, String ticker, String name) {}
+            java.util.Map<String, ShareMeta> sharesByUid = new java.util.HashMap<>();
+
+            JSONObject instrReq = new JSONObject();
+            instrReq.put("instrumentStatus", "INSTRUMENT_STATUS_BASE");
+
+            HttpRequest sharesHttpReq = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/tinkoff.public.invest.api.contract.v1.InstrumentsService/Shares"))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString(instrReq.toString()))
+                    .build();
+
+            HttpResponse<String> sharesResp = httpClient.send(sharesHttpReq, HttpResponse.BodyHandlers.ofString());
+            if (sharesResp.statusCode() == 200) {
+                JSONArray sharesArr = new JSONObject(sharesResp.body()).optJSONArray("instruments");
+                if (sharesArr != null) {
+                    for (int i = 0; i < sharesArr.length(); i++) {
+                        JSONObject s = sharesArr.getJSONObject(i);
+                        String uid = s.optString("uid", "");
+                        String posUid = s.optString("positionUid", "");
+                        if (!uid.isEmpty() && !posUid.isEmpty()) {
+                            sharesByUid.put(uid, new ShareMeta(
+                                    uid,
+                                    posUid,
+                                    s.optString("ticker", "—"),
+                                    s.optString("name", "Акция")
+                            ));
+                        }
+                    }
+                }
+            }
+
+            // 3. Загружаем справочник фьючерсов и находим ближайший живой контракт (> 3 дней до экспирации) для каждого basicAssetPositionUid
+            record FutureContractMeta(String uid, String ticker, String name, String basicAsset, Instant expiration) {}
+            java.util.Map<String, FutureContractMeta> nearestFutureByPosUid = new java.util.HashMap<>();
+
+            HttpRequest futuresHttpReq = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/tinkoff.public.invest.api.contract.v1.InstrumentsService/Futures"))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString(instrReq.toString()))
+                    .build();
+
+            HttpResponse<String> futuresResp = httpClient.send(futuresHttpReq, HttpResponse.BodyHandlers.ofString());
+            if (futuresResp.statusCode() == 200) {
+                JSONArray futArr = new JSONObject(futuresResp.body()).optJSONArray("instruments");
+                Instant minSafeExpiration = Instant.now().plus(3, java.time.temporal.ChronoUnit.DAYS);
+
+                if (futArr != null) {
+                    for (int i = 0; i < futArr.length(); i++) {
+                        JSONObject f = futArr.getJSONObject(i);
+                        String classCode = f.optString("classCode", "").toUpperCase().trim();
+                        boolean tradeAvailable = f.optBoolean("apiTradeAvailableFlag", false);
+                        String ticker = f.optString("ticker", "").toUpperCase().trim();
+                        String basicPosUid = f.optString("basicAssetPositionUid", "").trim();
+                        String expStr = f.optString("expirationDate", "");
+
+                        // Отсекаем не-SPBFUT, неторгуемые, вечные (*F) и без привязки к базовому активу
+                        if (!"SPBFUT".equals(classCode) || !tradeAvailable || ticker.endsWith("F") || basicPosUid.isEmpty() || expStr.isEmpty()) {
+                            continue;
+                        }
+
+                        Instant exp = Instant.parse(expStr);
+                        // Отсеиваем контракты, истекающие в ближайшие 3 дня
+                        if (!exp.isAfter(minSafeExpiration)) {
+                            continue;
+                        }
+
+                        String basicAsset = f.optString("basicAsset", "").trim();
+                        if (basicAsset.isEmpty() && ticker.length() >= 2) {
+                            basicAsset = ticker.substring(0, 2);
+                        }
+
+                        FutureContractMeta candidate = new FutureContractMeta(
+                                f.optString("uid", ""),
+                                ticker,
+                                f.optString("name", ticker),
+                                basicAsset,
+                                exp
+                        );
+
+                        FutureContractMeta existing = nearestFutureByPosUid.get(basicPosUid);
+                        if (existing == null || candidate.expiration().isBefore(existing.expiration())) {
+                            nearestFutureByPosUid.put(basicPosUid, candidate);
+                        }
+                    }
+                }
+            }
+
+            // 4. Фильтруем сигналы (оставляем только акции, у которых есть ближайший фьючерс)
+            java.util.Set<String> processedPairs = new java.util.HashSet<>();
+            Instant now = Instant.now();
+            Instant from60d = now.minus(60, java.time.temporal.ChronoUnit.DAYS);
+            java.time.format.DateTimeFormatter dtFmt = java.time.format.DateTimeFormatter.ofPattern("dd.MM HH:mm")
+                    .withZone(java.time.ZoneId.systemDefault());
+
+            for (int i = 0; i < signalsArr.length(); i++) {
+                JSONObject sig = signalsArr.getJSONObject(i);
+                String instrUid = sig.optString("instrumentUid", "");
+                ShareMeta share = sharesByUid.get(instrUid);
+                if (share == null) continue; // Не акция TQBR или нет данных
+
+                FutureContractMeta future = nearestFutureByPosUid.get(share.positionUid());
+                if (future == null) continue; // У акции нет срочного контракта на Мосбирже — исключаем
+
+                String rawDir = sig.optString("direction", "");
+                String dir = rawDir.contains("BUY") ? "BUY" : (rawDir.contains("SELL") ? "SELL" : "");
+                if (dir.isEmpty()) continue;
+
+                // Дедупликация по связке (тикер фьючерса + направление), чтобы не дёргать свечи по 5 раз на одну бумагу
+                String pairKey = future.ticker() + "_" + dir;
+                if (!processedPairs.add(pairKey)) continue;
+
+                // 5. Загружаем дневные свечи фьючерса и считаем Stochastic(5,3,3) + канал 20 баров
+                List<Candle> dayCandles = fetchCandles(future.uid(), "CANDLE_INTERVAL_DAY", from60d, now);
+                StochasticResult stoch1D = IndicatorsEngine.calculateStochastic533(dayCandles);
+                PriceLevelsResult levels1D = IndicatorsEngine.calculatePriceLevels(dayCandles, 20);
+
+                if (stoch1D.isError() || levels1D.isError()) continue;
+
+                String createDtRaw = sig.optString("createDt", "");
+                String createDtFormatted = createDtRaw.isEmpty() ? "—" : dtFmt.format(Instant.parse(createDtRaw));
+
+                resultRows.add(new SignalPairRow(
+                        sig.optString("signalId", ""),
+                        sig.optString("strategyName", "Сигнал Т-Инвест"),
+                        share.ticker(),
+                        share.name(),
+                        dir,
+                        sig.optInt("probability", 0),
+                        parseQuotation(sig.optJSONObject("targetPrice")),
+                        parseQuotation(sig.optJSONObject("stoploss")),
+                        createDtFormatted,
+                        future.ticker(),
+                        future.name(),
+                        future.uid(),
+                        future.basicAsset(),
+                        future.expiration(),
+                        stoch1D.k(),
+                        stoch1D.d(),
+                        levels1D.positionInChannelPercent(),
+                        levels1D.currentPrice()
+                ));
+                // Лёгкая пауза, чтобы не упереться в rate-limit MarketDataService
+                Thread.sleep(45);
+            }
+
+            // 6. Сортировка: сначала BUY по возрастанию Stoch %K (дно вверху), затем SELL по убыванию Stoch %K (пик вверху)
+            resultRows.sort((a, b) -> {
+                if (!a.direction().equals(b.direction())) {
+                    return a.direction().equals("BUY") ? -1 : 1;
+                }
+                if ("BUY".equals(a.direction())) {
+                    return Double.compare(a.stochK1D(), b.stochK1D());
+                } else {
+                    return Double.compare(b.stochK1D(), a.stochK1D());
+                }
+            });
+            System.out.println("[Скринер сигналов] Найдено и отсортировано фьючерсных пар: " + resultRows.size());
+        } catch (Exception e) {
+            System.err.println("[Скринер сигналов] Критический сбой: " + e.getMessage());
+        }
+        return resultRows;
+    }
 }
