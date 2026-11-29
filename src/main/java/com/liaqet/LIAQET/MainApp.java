@@ -462,6 +462,7 @@ public class MainApp extends Application {
         if (foundStrong.length() > 0 && !currentSignature.equals(lastAlertSignature)) {
             lastAlertSignature = currentSignature;
             SoundAlertService.playStrongSignalAlert(isBullish);
+            NtfyNotifier.sendSignalAlert(activeTicker, foundStrong.toString(), isBullish);
             String timeStr = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"));
             aiResponseArea.setText("🔔 [" + timeStr + "] ОБНАРУЖЕН СИЛЬНЫЙ СИГНАЛ ПО " + activeTicker + "!\n" + foundStrong + "\n\nМожешь нажать [📋 В Cherry Studio], чтобы Анара сразу проверила сетап.");
         } else if (foundStrong.length() == 0) {

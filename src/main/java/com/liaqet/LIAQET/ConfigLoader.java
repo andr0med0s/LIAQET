@@ -29,4 +29,8 @@ public class ConfigLoader {
     public static String getToken() {
         return properties.getProperty("tbank.token", "");
     }
+
+    public static String getNtfyTopic() {
+        return properties.getProperty("ntfy.topic", "").trim();
+    }
 }

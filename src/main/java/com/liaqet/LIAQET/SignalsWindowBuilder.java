@@ -60,10 +60,13 @@ public class SignalsWindowBuilder {
                 }
             });
 
+            Button calibrateBtn = new Button("📊 Калибровка");
+            calibrateBtn.setStyle("-fx-background-color: #21262d; -fx-text-fill: #c9d1d9; -fx-border-color: #30363d; -fx-font-weight: bold; -fx-cursor: hand; -fx-padding: 6 16 6 16;");
+
             Label statusLabel = new Label("Готов к сканированию");
             statusLabel.setStyle("-fx-text-fill: #8b949e; -fx-font-size: 12px;");
 
-            HBox topPanel = new HBox(12, refreshBtn, directionFilter, statusLabel);
+            HBox topPanel = new HBox(12, refreshBtn, directionFilter, calibrateBtn, statusLabel);
             topPanel.setPadding(new Insets(10, 15, 10, 15));
             topPanel.setStyle("-fx-background-color: #161b22; -fx-border-color: #30363d; -fx-border-width: 0 0 1 0;");
             HBox.setHgrow(statusLabel, Priority.ALWAYS);
@@ -170,12 +173,37 @@ public class SignalsWindowBuilder {
 
             refreshBtn.setOnAction(e -> scanAction.run());
 
+            calibrateBtn.setOnAction(e -> {
+                calibrateBtn.setDisable(true);
+                statusLabel.setText("Пересчёт статистики backtest_stats.md...");
+                statusLabel.setStyle("-fx-text-fill: #58a6ff; -fx-font-size: 12px;");
+
+                Thread calThread = new Thread(() -> {
+                    try {
+                        String result = BacktestRunner.runAllCachedBacktests();
+                        Platform.runLater(() -> {
+                            statusLabel.setText(result);
+                            statusLabel.setStyle("-fx-text-fill: #00ff96; -fx-font-size: 12px;");
+                            calibrateBtn.setDisable(false);
+                        });
+                    } catch (Exception ex) {
+                        Platform.runLater(() -> {
+                            statusLabel.setText("Ошибка калибровки: " + ex.getMessage());
+                            statusLabel.setStyle("-fx-text-fill: #ff5858; -fx-font-size: 12px;");
+                            calibrateBtn.setDisable(false);
+                        });
+                    }
+                });
+                calThread.setDaemon(true);
+                calThread.start();
+            });
+
             // Двойной клик на строку -> загрузка фьючерса в главный терминал
             table.setOnMouseClicked(event -> {
                 if (event.getClickCount() == 2) {
                     SignalPairRow row = table.getSelectionModel().getSelectedItem();
                     if (row != null) {
-                        controller.selectAssetForAnalysis(row.toFutureInstrumentItem(), tickerInput, aiResponseArea);
+                        controller.selectAssetFromScreener(row, tickerInput, aiResponseArea);
                         aiResponseArea.setText(
                                 "📡 [Скринер сигналов] Выбран фьючерс " + row.futureTicker() + " (" + row.futureName() + ")" +
                                         "\nСигнал по акции " + row.shareTicker() + ": " + row.direction() +
