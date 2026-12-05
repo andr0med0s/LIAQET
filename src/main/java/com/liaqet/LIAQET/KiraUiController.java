@@ -124,6 +124,15 @@ public class KiraUiController {
         this.activeScreenerSignal = row;
     }
 
+    /**
+     * Выбор базовой акции (спот) из окна скринера с сохранением метаданных сигнала Т-Инвестиций.
+     */
+    public void selectShareFromScreener(SignalPairRow row, TextField tickerInput, TextArea aiResponseArea) {
+        if (row == null) return;
+        selectAssetForAnalysis(row.toShareInstrumentItem(), tickerInput, aiResponseArea);
+        this.activeScreenerSignal = row;
+    }
+
     public void handleAiAnalysis(Label assetNameLabel, ComboBox<String> tfGroupCombo, ComboBox<String> aiModelCombo, String priorityDirection, TextArea aiQuestionArea, TextArea aiResponseArea) {
 
         if (lastCalculatedPackage == null) {

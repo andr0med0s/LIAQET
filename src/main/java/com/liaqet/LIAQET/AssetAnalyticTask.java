@@ -54,7 +54,6 @@ public class AssetAnalyticTask implements Runnable {
                 });
                 cDay = client.fetchStitchedFutureDayCandles(baseCode, combatContractUid, now.minus(1500, ChronoUnit.DAYS), now);
 
-                // Если это молодой микро-контракт (например, микро-газ NR) и 200 недель ещё не накопилось — берём историю старшего брата NG, но хвост стыкуем с боевым combatContractUid
                 if ("NR".equals(baseCode) && cDay.size() < 1000) {
                     Platform.runLater(() -> {
                         if (!silentMode) aiArea.setText("Добираем многолетнюю историю газа (NG) для недельного контура...");
@@ -65,12 +64,15 @@ public class AssetAnalyticTask implements Runnable {
                     }
                 }
 
-                // Фоллбэк на текущий контракт, если склейка не вернула данных
                 if (cDay.size() < 50) {
                     cDay = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_DAY", now.minus(1500, ChronoUnit.DAYS), now);
                 }
             } else {
                 cDay = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_DAY", now.minus(1500, ChronoUnit.DAYS), now);
+                String shareTicker = (targetAsset.ticker() != null) ? targetAsset.ticker().trim().toUpperCase() : "";
+                if (!shareTicker.isEmpty() && cDay.size() >= 80) {
+                    client.saveShareDayCache(shareTicker, cDay);
+                }
             }
 
             List<Candle> cWeek = IndicatorsEngine.aggregateDaysToWeeks(cDay);

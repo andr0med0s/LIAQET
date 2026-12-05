@@ -198,20 +198,50 @@ public class SignalsWindowBuilder {
                 calThread.start();
             });
 
-            // Двойной клик на строку -> загрузка фьючерса в главный терминал
+            // Двойной клик на строку -> выбор: загрузить фьючерс или базовую акцию на споте
             table.setOnMouseClicked(event -> {
                 if (event.getClickCount() == 2) {
                     SignalPairRow row = table.getSelectionModel().getSelectedItem();
                     if (row != null) {
-                        controller.selectAssetFromScreener(row, tickerInput, aiResponseArea);
-                        aiResponseArea.setText(
-                                "📡 [Скринер сигналов] Выбран фьючерс " + row.futureTicker() + " (" + row.futureName() + ")" +
-                                        "\nСигнал по акции " + row.shareTicker() + ": " + row.direction() +
-                                        " | Вероятность: " + row.probability() + "% | Стратегия: " + row.strategyName() +
-                                        "\nStoch 1D: " + String.format("%.1f / %.1f", row.stochK1D(), row.stochD1D()) +
-                                        " | Канал 20D: " + String.format("%.0f%%", row.channelPos1D()) +
-                                        "\n\nИдёт расчёт 3 экранов Элдера и склейка истории..."
+                        Alert choiceDialog = new Alert(Alert.AlertType.CONFIRMATION);
+                        choiceDialog.initOwner(stage);
+                        choiceDialog.setTitle("Выбор контура исполнения");
+                        choiceDialog.setHeaderText("Сигнал Т-Инвестиций: " + row.shareName() + " [" + row.direction() + "]");
+                        choiceDialog.setContentText(
+                                "Куда загрузить инструмент для расчёта 3 экранов и калибровки?\n\n" +
+                                "• Фьючерс: " + row.futureTicker() + " (" + row.futureName() + ")\n" +
+                                "• Спот (акция): " + row.shareTicker() + " (" + row.shareName() + ")"
                         );
+
+                        ButtonType btnFuture = new ButtonType("Фьючерс (" + row.futureTicker() + ")");
+                        ButtonType btnShare = new ButtonType("Акция / Спот (" + row.shareTicker() + ")");
+                        ButtonType btnCancel = new ButtonType("Отмена", ButtonBar.ButtonData.CANCEL_CLOSE);
+
+                        choiceDialog.getButtonTypes().setAll(btnFuture, btnShare, btnCancel);
+
+                        choiceDialog.showAndWait().ifPresent(selected -> {
+                            if (selected == btnFuture) {
+                                controller.selectAssetFromScreener(row, tickerInput, aiResponseArea);
+                                aiResponseArea.setText(
+                                        "📡 [Скринер -> Фьючерс] Выбран контракт " + row.futureTicker() + " (" + row.futureName() + ")" +
+                                                "\nСигнал по акции " + row.shareTicker() + ": " + row.direction() +
+                                                " | Вероятность: " + row.probability() + "% | Стратегия: " + row.strategyName() +
+                                                "\nStoch 1D: " + String.format("%.1f / %.1f", row.stochK1D(), row.stochD1D()) +
+                                                " | Канал 20D: " + String.format("%.0f%%", row.channelPos1D()) +
+                                                "\n\nИдёт расчёт 3 экранов Элдера и склейка истории..."
+                                );
+                            } else if (selected == btnShare) {
+                                controller.selectShareFromScreener(row, tickerInput, aiResponseArea);
+                                aiResponseArea.setText(
+                                        "📡 [Скринер -> Спот] Выбрана базовая акция " + row.shareTicker() + " (" + row.shareName() + ")" +
+                                                "\nСигнал Т-Банка: " + row.direction() +
+                                                " | Вероятность: " + row.probability() + "% | Стратегия: " + row.strategyName() +
+                                                "\nЦель по сигналу: " + String.format("%.2f", row.targetPrice()) +
+                                                " | Стоп-лосс: " + String.format("%.2f", row.stopLoss()) +
+                                                "\n\nИдёт загрузка дневных свечей спота, кэширование и расчёт 3 экранов..."
+                                );
+                            }
+                        });
                     }
                 }
             });

@@ -9,22 +9,23 @@ import java.time.Instant;
 public record SignalPairRow(
         String signalId,
         String strategyName,
+        String shareUid,
         String shareTicker,
         String shareName,
-        String direction,        // "BUY" или "SELL"
-        int probability,         // Вероятность от стратегии Т-Банка (%)
-        double targetPrice,      // Целевая цена по акции
-        double stopLoss,         // Стоп по акции
-        String createDateStr,    // Дата создания сигнала
-        String futureTicker,     // Тикер ближайшего фьючерса (например, SRZ6)
-        String futureName,       // Название фьючерса
-        String futureUid,        // UID фьючерса для открытия в LIAQET
-        String futureBasicAsset, // Базовый актив фьючерса для склейки (например, SR)
-        Instant futureExpiration,// Дата экспирации фьючерса
-        double stochK1D,         // Stochastic %K на 1D фьючерса
-        double stochD1D,         // Stochastic %D на 1D фьючерса
-        double channelPos1D,     // Позиция в 20-дневном канале (0..100%)
-        double currentPrice1D    // Текущая цена фьючерса
+        String direction,
+        int probability,
+        double targetPrice,
+        double stopLoss,
+        String createDateStr,
+        String futureTicker,
+        String futureName,
+        String futureUid,
+        String futureBasicAsset,
+        Instant futureExpiration,
+        double stochK1D,
+        double stochD1D,
+        double channelPos1D,
+        double currentPrice1D
 ) {
     /**
      * Преобразует строку скринера в стандартный InstrumentItem для мгновенного запуска
@@ -32,5 +33,12 @@ public record SignalPairRow(
      */
     public InstrumentItem toFutureInstrumentItem() {
         return new InstrumentItem(futureName, futureTicker, futureUid, "future", futureBasicAsset);
+    }
+
+    /**
+     * Преобразует базовую акцию из строки скринера в InstrumentItem для запуска на споте.
+     */
+    public InstrumentItem toShareInstrumentItem() {
+        return new InstrumentItem(shareName, shareTicker, shareUid, "share", "");
     }
 }

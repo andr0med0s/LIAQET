@@ -449,6 +449,34 @@ public class TInvestClient {
         }
     }
 
+    public void saveShareDayCache(String ticker, List<Candle> candles) {
+        if (ticker == null || ticker.isEmpty() || candles == null || candles.isEmpty()) return;
+        try {
+            java.nio.file.Path dir = java.nio.file.Paths.get("cache");
+            if (!java.nio.file.Files.exists(dir)) {
+                java.nio.file.Files.createDirectories(dir);
+            }
+
+            JSONArray arr = new JSONArray();
+            for (Candle c : candles) {
+                JSONObject o = new JSONObject();
+                o.put("t", c.time().toString());
+                o.put("o", c.open());
+                o.put("h", c.high());
+                o.put("l", c.low());
+                o.put("c", c.close());
+                o.put("v", c.volume());
+                arr.put(o);
+            }
+
+            java.nio.file.Path path = dir.resolve("share_" + ticker.trim().toUpperCase() + ".json");
+            java.nio.file.Files.writeString(path, arr.toString(), java.nio.charset.StandardCharsets.UTF_8);
+            System.out.println("[Кэш акций] Дневной архив сохранён: " + path + " (" + candles.size() + " свечей)");
+        } catch (Exception e) {
+            System.err.println("[Кэш акций] Ошибка сохранения кэша для " + ticker + ": " + e.getMessage());
+        }
+    }
+
     /**
      * ЭТАП 2 (Задачи 2.1–2.3): Сканирует активные сигналы Т-Инвестиций (SignalService/GetSignals),
      * сопоставляет акции с ближайшими живыми фьючерсами, считает Stochastic(5,3,3) и канал 20 баров на 1D
@@ -617,6 +645,7 @@ public class TInvestClient {
                 resultRows.add(new SignalPairRow(
                         sig.optString("signalId", ""),
                         sig.optString("strategyName", "Сигнал Т-Инвест"),
+                        share.uid(),
                         share.ticker(),
                         share.name(),
                         dir,

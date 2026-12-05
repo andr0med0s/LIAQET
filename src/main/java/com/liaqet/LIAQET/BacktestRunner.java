@@ -32,7 +32,7 @@ public class BacktestRunner {
     public static String runAllCachedBacktests() {
         Path cacheDir = Paths.get("cache");
         if (!Files.exists(cacheDir) || !Files.isDirectory(cacheDir)) {
-            String msg = "[Бэктестер] Папка cache/ не найдена. Сначала откройте нужные фьючерсы в LIAQET для создания склеек.";
+            String msg = "[Бэктестер] Папка cache/ не найдена. Сначала откройте нужные инструменты в LIAQET.";
             System.err.println(msg);
             return msg;
         }
@@ -40,7 +40,10 @@ public class BacktestRunner {
         List<Path> cacheFiles;
         try (Stream<Path> stream = Files.list(cacheDir)) {
             cacheFiles = stream
-                    .filter(p -> p.getFileName().toString().startsWith("stitched_") && p.getFileName().toString().endsWith(".json"))
+                    .filter(p -> {
+                        String name = p.getFileName().toString();
+                        return (name.startsWith("stitched_") || name.startsWith("share_")) && name.endsWith(".json");
+                    })
                     .sorted()
                     .toList();
         } catch (Exception e) {
@@ -50,7 +53,7 @@ public class BacktestRunner {
         }
 
         if (cacheFiles.isEmpty()) {
-            String msg = "[Бэктестер] В папке cache/ пока нет файлов stitched_*.json.";
+            String msg = "[Бэктестер] В папке cache/ пока нет файлов stitched_*.json или share_*.json.";
             System.out.println(msg);
             return msg;
         }
@@ -58,12 +61,12 @@ public class BacktestRunner {
         StringBuilder md = new StringBuilder();
         String nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
 
-        md.append("# Калибровочный паспорт фьючерсов LIAQET (Бэктест 1D Mean Reversion)\n");
+        md.append("# Калибровочный паспорт инструментов LIAQET (Бэктест 1D Mean Reversion)\n");
         md.append("- **Дата расчёта:** ").append(nowStr).append("\n");
         md.append("- **Базовые правила фильтра:** Дивергенция MFI v2 + отклонение от EMA50 (> 0.8%) | Горизонт: ").append(LOOKFORWARD_BARS).append(" дн.\n");
-        md.append("- **Назначение:** Для Киры (пороги отклонения от EMA) и Мии (статистический стоп в долях ATR14).\n\n");
+        md.append("- **Назначение:** Для Киры (пороги отклонения от EMA) и Мии (статистический стоп в долях ATR14) по фьючерсам и акциям.\n\n");
 
-        md.append("| Базовый актив | Свечей 1D | Сигналов (L/S) | Винрейт (возврат к EMA50) | Среднее откл. от EMA50 | Реком. стоп Мии (80% MAE) | Ср. импульс профита (MFE) |\n");
+        md.append("| Инструмент | Свечей 1D | Сигналов (L/S) | Винрейт (возврат к EMA50) | Среднее откл. от EMA50 | Реком. стоп Мии (80% MAE) | Ср. импульс профита (MFE) |\n");
         md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |\n");
 
         StringBuilder detailsBlock = new StringBuilder("\n## Детализация по инструментам\n");
@@ -71,18 +74,25 @@ public class BacktestRunner {
 
         for (Path file : cacheFiles) {
             String fileName = file.getFileName().toString();
-            String basicAsset = fileName.replace("stitched_", "").replace(".json", "").toUpperCase();
+            boolean isShare = fileName.startsWith("share_");
+            String rawCode = fileName
+                    .replace("stitched_", "")
+                    .replace("share_", "")
+                    .replace(".json", "")
+                    .toUpperCase();
+            String displayLabel = isShare ? rawCode + " [Акция]" : rawCode + " [Фьюч]";
+
             List<Candle> candles = loadCandles(file);
 
             if (candles.size() < 80) {
-                System.out.println("[Бэктестер] Пропуск " + basicAsset + ": недостаточно свечей (" + candles.size() + ")");
+                System.out.println("[Бэктестер] Пропуск " + displayLabel + ": недостаточно свечей (" + candles.size() + ")");
                 continue;
             }
 
-            AssetBacktestStats stats = runBacktestForAsset(basicAsset, candles);
+            AssetBacktestStats stats = runBacktestForAsset(displayLabel, candles);
             md.append(stats.toTableRow()).append("\n");
             detailsBlock.append(stats.toDetailedNotes()).append("\n");
-            System.out.println("[Бэктестер] Обработан " + basicAsset + ": сделок = " + stats.totalTrades + ", винрейт = " + String.format("%.0f%%", stats.winRate()));
+            System.out.println("[Бэктестер] Обработан " + displayLabel + ": сделок = " + stats.totalTrades + ", винрейт = " + String.format("%.0f%%", stats.winRate()));
             processedCount++;
         }
 
