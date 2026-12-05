@@ -1,0 +1,374 @@
+package com.liaqet.LIAQET;
+
+import javafx.concurrent.Worker;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.control.Label;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
+import javafx.scene.web.WebEngine;
+import javafx.scene.web.WebView;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.net.URL;
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * Компонент отображения свечного графика TradingView Lightweight Charts v5 на базе WebView.
+ * Поддерживает автоматический fallback с CDN на локальный скрипт в resources/js/.
+ */
+public class ChartViewPane extends VBox {
+
+    private final WebView webView;
+    private final WebEngine webEngine;
+    private final ToggleButton tfBtn1 = new ToggleButton("30M");
+    private final ToggleButton tfBtn2 = new ToggleButton("15M");
+    private final ToggleButton tfBtn3 = new ToggleButton("5M");
+    private final Label chartTitleLabel = new Label("ГРАФИК: Ожидание данных...");
+
+    private boolean pageLoaded = false;
+    private String pendingJsCall = null;
+    private String selectedTfKey = "5M";
+    private String lastRenderedTicker = "";
+    private String lastRenderedTf = "";
+
+    public ChartViewPane(Consumer<String> onTimeframeSelected) {
+        setSpacing(6);
+        setPadding(new Insets(4, 0, 0, 0));
+        VBox.setVgrow(this, Priority.ALWAYS);
+
+        chartTitleLabel.setStyle("-fx-text-fill: #58a6ff; -fx-font-size: 12px; -fx-font-weight: bold;");
+
+        ToggleGroup tfGroup = new ToggleGroup();
+        String baseBtnStyle = "-fx-background-color: #21262d; -fx-text-fill: #8b949e; -fx-border-color: #30363d; -fx-border-radius: 4; -fx-background-radius: 4; -fx-font-size: 11px; -fx-font-weight: bold; -fx-cursor: hand; -fx-padding: 2 10 2 10;";
+        String activeBtnStyle = "-fx-background-color: #162436; -fx-text-fill: #00ff96; -fx-border-color: #00ff96; -fx-border-radius: 4; -fx-background-radius: 4; -fx-font-size: 11px; -fx-font-weight: bold; -fx-cursor: hand; -fx-padding: 2 10 2 10;";
+
+        for (ToggleButton btn : List.of(tfBtn1, tfBtn2, tfBtn3)) {
+            btn.setToggleGroup(tfGroup);
+            btn.setStyle(baseBtnStyle);
+            btn.selectedProperty().addListener((obs, was, isNow) -> {
+                btn.setStyle(isNow ? activeBtnStyle : baseBtnStyle);
+                if (isNow && btn.getUserData() != null) {
+                    selectedTfKey = btn.getUserData().toString();
+                    onTimeframeSelected.accept(selectedTfKey);
+                }
+            });
+        }
+
+        HBox headerBar = new HBox(8, chartTitleLabel, tfBtn1, tfBtn2, tfBtn3);
+        headerBar.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(chartTitleLabel, Priority.ALWAYS);
+
+        webView = new WebView();
+        webView.setContextMenuEnabled(false);
+        webView.setMinHeight(340);
+        VBox.setVgrow(webView, Priority.ALWAYS);
+
+        webEngine = webView.getEngine();
+        webEngine.getLoadWorker().stateProperty().addListener((obs, oldState, newState) -> {
+            if (newState == Worker.State.SUCCEEDED) {
+                pageLoaded = true;
+                if (pendingJsCall != null) {
+                    webEngine.executeScript(pendingJsCall);
+                    pendingJsCall = null;
+                }
+            }
+        });
+
+        webEngine.loadContent(buildHtmlTemplate());
+        getChildren().addAll(headerBar, webView);
+    }
+
+    /**
+     * Обновляет кнопки таймфреймов при смене группы Элдера (1, 2 или 3 группа).
+     */
+    public void syncGroupButtons(String groupName) {
+        if (groupName == null) {
+            groupName = "3 группа";
+        }
+        if (groupName.contains("1 группа")) {
+            setBtnMeta(tfBtn1, "1W", "WEEK");
+            setBtnMeta(tfBtn2, "1D", "DAY");
+            setBtnMeta(tfBtn3, "4H", "4H");
+            tfBtn2.setSelected(true);
+            selectedTfKey = "DAY";
+        } else if (groupName.contains("2 группа")) {
+            setBtnMeta(tfBtn1, "4H", "4H");
+            setBtnMeta(tfBtn2, "1H", "1H");
+            setBtnMeta(tfBtn3, "30M", "30M");
+            tfBtn2.setSelected(true);
+            selectedTfKey = "1H";
+        } else {
+            setBtnMeta(tfBtn1, "30M", "30M");
+            setBtnMeta(tfBtn2, "15M", "15M");
+            setBtnMeta(tfBtn3, "5M", "5M");
+            tfBtn2.setSelected(true);
+            selectedTfKey = "15M";
+        }
+    }
+
+    private void setBtnMeta(ToggleButton btn, String label, String tfKey) {
+        btn.setText(label);
+        btn.setUserData(tfKey);
+    }
+
+    public String getSelectedTfKey() {
+        return selectedTfKey;
+    }
+
+    /**
+     * Передаёт свечи, EMA и уровни High/Low в Lightweight Charts v5.
+     */
+    public void renderChart(String ticker, String tfKey, List<Candle> candles, int emaPeriod, PriceLevelsResult levels) {
+        chartTitleLabel.setText(String.format("ГРАФИК: %s [%s] | EMA %d + Канал 20", ticker, tfKey, emaPeriod));
+
+        if (candles == null || candles.isEmpty()) {
+            return;
+        }
+
+        // Берём последние 160 свечей для высокой скорости отрисовки и чистого масштаба
+        int startIdx = Math.max(0, candles.size() - 160);
+        double[] fullEma = IndicatorsEngine.calculateEmaSeries(candles, emaPeriod);
+
+        JSONArray candlesJson = new JSONArray();
+        JSONArray emaJson = new JSONArray();
+
+        for (int i = startIdx; i < candles.size(); i++) {
+            Candle c = candles.get(i);
+            long unixSec = c.time().getEpochSecond();
+
+            JSONObject cObj = new JSONObject();
+            cObj.put("time", unixSec);
+            cObj.put("open", c.open());
+            cObj.put("high", c.high());
+            cObj.put("low", c.low());
+            cObj.put("close", c.close());
+            candlesJson.put(cObj);
+
+            if (fullEma.length > i && !Double.isNaN(fullEma[i])) {
+                JSONObject eObj = new JSONObject();
+                eObj.put("time", unixSec);
+                eObj.put("value", fullEma[i]);
+                emaJson.put(eObj);
+            }
+        }
+
+        boolean resetScale = !ticker.equals(lastRenderedTicker) || !tfKey.equals(lastRenderedTf);
+        lastRenderedTicker = ticker;
+        lastRenderedTf = tfKey;
+
+        double highLevel = (levels != null && !levels.isError()) ? levels.periodHigh() : 0.0;
+        double lowLevel = (levels != null && !levels.isError()) ? levels.periodLow() : 0.0;
+
+        String jsCommand = String.format(
+                "if (window.updateLiaqetChart) { window.updateLiaqetChart(%s, %s, %s, %s, %d, %b); }",
+                candlesJson.toString(),
+                emaJson.toString(),
+                Double.toString(highLevel),
+                Double.toString(lowLevel),
+                emaPeriod,
+                resetScale
+        );
+
+        if (pageLoaded) {
+            webEngine.executeScript(jsCommand);
+        } else {
+            pendingJsCall = jsCommand;
+        }
+    }
+
+    private String buildHtmlTemplate() {
+        URL localJsUrl = getClass().getResource("/js/lightweight-charts.standalone.production.js");
+        String localFallbackUri = (localJsUrl != null) ? localJsUrl.toExternalForm() : "";
+
+        return """
+            <!DOCTYPE html>
+            <html lang="ru">
+            <head>
+                <meta charset="UTF-8">
+                <style>
+                    html, body {
+                        margin: 0; padding: 0; width: 100%%; height: 100%%;
+                        background-color: #0d1117; overflow: hidden;
+                    }
+                    #chart-container {
+                        width: 100%%; height: 100%%; min-height: 320px;
+                        border: 1px solid #30363d; border-radius: 6px; box-sizing: border-box;
+                    }
+                    #fallback-msg {
+                        color: #ff9e22; font-family: 'Segoe UI', sans-serif; font-size: 13px;
+                        padding: 20px; display: none;
+                    }
+                </style>
+            </head>
+            <body>
+                <div id="chart-container"></div>
+                <div id="fallback-msg">Ошибка инициализации графика. Проверьте доступ к unpkg.com или наличие v4.2.3 в resources/js/lightweight-charts.standalone.production.js</div>
+
+                <script>
+                    var LOCAL_JS = "%s";
+                    var chart = null;
+                    var candleSeries = null;
+                    var emaSeries = null;
+                    var highPriceLine = null;
+                    var lowPriceLine = null;
+                    var bufferedArgs = null;
+
+                    function showError(msg) {
+                        document.getElementById('chart-container').style.display = 'none';
+                        var el = document.getElementById('fallback-msg');
+                        el.textContent = msg;
+                        el.style.display = 'block';
+                    }
+
+                    function initChartEngine() {
+                        if (typeof LightweightCharts === 'undefined') {
+                            showError('Библиотека LightweightCharts не загружена (ни CDN, ни локальный файл).');
+                            return;
+                        }
+
+                        try {
+                            var container = document.getElementById('chart-container');
+                            var w = container.clientWidth || 620;
+                            var h = container.clientHeight || 360;
+
+                            chart = LightweightCharts.createChart(container, {
+                                width: w,
+                                height: h,
+                                layout: {
+                                    background: { type: 'solid', color: '#0d1117' },
+                                    textColor: '#8b949e',
+                                    fontFamily: "'Segoe UI', sans-serif"
+                                },
+                                grid: {
+                                    vertLines: { color: '#161b22' },
+                                    horzLines: { color: '#161b22' }
+                                },
+                                crosshair: { mode: 0 },
+                                rightPriceScale: { borderColor: '#30363d' },
+                                timeScale: {
+                                    borderColor: '#30363d',
+                                    timeVisible: true,
+                                    secondsVisible: false
+                                }
+                            });
+
+                            candleSeries = chart.addCandlestickSeries({
+                                upColor: '#00ff96',
+                                downColor: '#ff5858',
+                                borderVisible: false,
+                                wickUpColor: '#00ff96',
+                                wickDownColor: '#ff5858'
+                            });
+
+                            emaSeries = chart.addLineSeries({
+                                color: '#58a6ff',
+                                lineWidth: 2,
+                                priceLineVisible: false
+                            });
+
+                            var resizeTimer = null;
+                            window.addEventListener('resize', function() {
+                                clearTimeout(resizeTimer);
+                                resizeTimer = setTimeout(function() {
+                                    if (chart && container.clientWidth > 0 && container.clientHeight > 0) {
+                                        chart.applyOptions({
+                                            width: container.clientWidth,
+                                            height: container.clientHeight
+                                        });
+                                    }
+                                }, 120);
+                            });
+
+                            if (bufferedArgs) {
+                                window.updateLiaqetChart.apply(null, bufferedArgs);
+                                bufferedArgs = null;
+                            }
+                        } catch (e) {
+                            showError('Ошибка JS при создании графика: ' + e.message);
+                        }
+                    }
+
+                    window.updateLiaqetChart = function(candles, emaData, highLvl, lowLvl, emaPeriod, resetScale) {
+                        if (!chart || !candleSeries) {
+                            bufferedArgs = [candles, emaData, highLvl, lowLvl, emaPeriod, resetScale];
+                            return;
+                        }
+
+                        // Авто-определение знаков после запятой (для газа 3.587 ставим 3 знака, для акций 2 знака)
+                        var lastPrice = (candles && candles.length > 0) ? candles[candles.length - 1].close : 100;
+                        var prec = lastPrice < 10 ? 4 : (lastPrice < 100 ? 3 : 2);
+                        var minMove = Math.pow(10, -prec);
+
+                        candleSeries.applyOptions({
+                            priceFormat: { type: 'price', precision: prec, minMove: minMove }
+                        });
+                        emaSeries.applyOptions({
+                            color: emaPeriod === 200 ? '#ff9e9e' : '#58a6ff',
+                            priceFormat: { type: 'price', precision: prec, minMove: minMove }
+                        });
+
+                        candleSeries.setData(candles);
+                        emaSeries.setData(emaData);
+
+                        if (highPriceLine) { candleSeries.removePriceLine(highPriceLine); highPriceLine = null; }
+                        if (lowPriceLine) { candleSeries.removePriceLine(lowPriceLine); lowPriceLine = null; }
+
+                        if (highLvl > 0) {
+                            highPriceLine = candleSeries.createPriceLine({
+                                price: highLvl,
+                                color: '#ff6e6e',
+                                lineWidth: 1,
+                                lineStyle: 2,
+                                axisLabelVisible: true,
+                                title: 'High 20'
+                            });
+                        }
+                        if (lowLvl > 0) {
+                            lowPriceLine = candleSeries.createPriceLine({
+                                price: lowLvl,
+                                color: '#00ff96',
+                                lineWidth: 1,
+                                lineStyle: 2,
+                                axisLabelVisible: true,
+                                title: 'Low 20'
+                            });
+                        }
+
+                        if (resetScale) {
+                            chart.priceScale('right').applyOptions({ autoScale: true });
+                            chart.timeScale().fitContent();
+                        }
+                    };
+
+                    function loadFallbackLocal() {
+                        if (!LOCAL_JS) {
+                            initChartEngine();
+                            return;
+                        }
+                        var s = document.createElement('script');
+                        s.src = LOCAL_JS;
+                        s.onload = initChartEngine;
+                        s.onerror = initChartEngine;
+                        document.head.appendChild(s);
+                    }
+
+                    var cdnScript = document.createElement('script');
+                    cdnScript.src = 'https://unpkg.com';
+                    cdnScript.onload = function() {
+                        if (typeof LightweightCharts !== 'undefined') initChartEngine();
+                        else loadFallbackLocal();
+                    };
+                    cdnScript.onerror = loadFallbackLocal;
+                    document.head.appendChild(cdnScript);
+                </script>
+            </body>
+            </html>
+            """.formatted(localFallbackUri);
+    }
+}

@@ -51,6 +51,30 @@ public class IndicatorsEngine {
     }
 
     /**
+     * Возвращает массив значений EMA по всем свечам (для отрисовки линии на графике).
+     */
+    public static double[] calculateEmaSeries(List<Candle> candles, int period) {
+        if (candles == null || candles.size() < 10) return new double[0];
+        int size = candles.size();
+        if (period >= 200 && size < 100) return new double[0];
+
+        int effectivePeriod = Math.min(period, size);
+        double[] emaValues = new double[size];
+        double sum = 0;
+        for (int i = 0; i < effectivePeriod; i++) {
+            sum += candles.get(i).close();
+            emaValues[i] = Double.NaN;
+        }
+        emaValues[effectivePeriod - 1] = sum / effectivePeriod;
+
+        double multiplier = 2.0 / (effectivePeriod + 1);
+        for (int i = effectivePeriod; i < size; i++) {
+            emaValues[i] = (candles.get(i).close() - emaValues[i - 1]) * multiplier + emaValues[i - 1];
+        }
+        return emaValues;
+    }
+
+    /**
      * Полный расчет осциллятора Стохастик (5, 3, 3) со сглаживанием линий %K и %D
      */
     public static StochasticResult calculateStochastic533(List<Candle> candles) {

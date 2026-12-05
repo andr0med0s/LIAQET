@@ -11,32 +11,16 @@ import javafx.scene.layout.*;
  */
 public class TerminalViewBuilder {
 
-    public static HBox buildTopBar(TextField tickerInput, ComboBox<String> tfGroupCombo,
-                                   Button refreshBtn, Button favBtn, Button aiBtn) {
-        HBox topBar = new HBox(15);
-        topBar.setPadding(new Insets(15));
+    public static HBox buildTopBar(ComboBox<String> tfGroupCombo, Button refreshBtn, Button aiBtn) {
+        HBox topBar = new HBox(10);
+        topBar.setPadding(new Insets(12));
         topBar.setAlignment(Pos.CENTER_LEFT);
         topBar.setStyle("-fx-background-color: #161b22; -fx-border-color: #30363d; -fx-border-width: 0 0 1 0;");
 
-        tickerInput.setStyle("-fx-background-color: #0d1117; -fx-text-fill: #ffffff; -fx-border-color: #30363d; -fx-border-radius: 4;");
+        Label tfLabel = new Label("Группа TF:");
+        tfLabel.setStyle("-fx-text-fill: #8b949e;");
 
-        tfGroupCombo.getItems().addAll("1 группа: неделя / день / 4ч", "2 группа: 4ч / 1ч / 30м", "3 группа: 30м / 15м / 5м");
-        tfGroupCombo.setValue("3 группа: 30м / 15м / 5м");
-        tfGroupCombo.setStyle("-fx-background-color: #ffffff; -fx-text-fill: #000000; -fx-font-weight: bold;");
-
-        refreshBtn.setStyle("-fx-background-color: #238636; -fx-text-fill: #ffffff; -fx-font-weight: bold;");
-        aiBtn.setStyle("-fx-background-color: #1f6feb; -fx-text-fill: #ffffff; -fx-font-weight: bold;");
-
-        topBar.getChildren().addAll(
-                new Label("Поиск (FIGI/UID):"), tickerInput,
-                new Label("Группа TF:"), tfGroupCombo,
-                refreshBtn, favBtn, aiBtn
-        );
-
-        topBar.getChildren().stream()
-                .filter(node -> node instanceof Label)
-                .forEach(node -> ((Label) node).setStyle("-fx-text-fill: #8b949e;"));
-
+        topBar.getChildren().addAll(tfLabel, tfGroupCombo, refreshBtn, aiBtn);
         return topBar;
     }
 

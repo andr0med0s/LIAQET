@@ -76,6 +76,8 @@ public class AssetAnalyticTask implements Runnable {
             }
 
             List<Candle> cWeek = IndicatorsEngine.aggregateDaysToWeeks(cDay);
+            pack.candlesDay = cDay;
+            pack.candlesWeek = cWeek;
 
             // Неделя (1W)
             pack.tfWeek = IndicatorsEngine.calculateStochastic533(cWeek);
@@ -96,6 +98,7 @@ public class AssetAnalyticTask implements Runnable {
             // КОНТУР 2: МЛАДШИЕ ТАЙМФРЕЙМЫ (строго по боевому контракту combatContractUid)
             // 4 Часа (4h)
             List<Candle> c4h = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_4_HOUR", now.minus(60, ChronoUnit.DAYS), now);
+            pack.candles4h = c4h;
             pack.tf4h = IndicatorsEngine.calculateStochastic533(c4h);
             pack.tf4hMfi = IndicatorsEngine.calculateMfiDivergenceV2(c4h, 14);
             pack.tf4hEma50 = IndicatorsEngine.calculateEma(c4h, 50);
@@ -105,6 +108,7 @@ public class AssetAnalyticTask implements Runnable {
 
             // 1 Час (1h)
             List<Candle> c1h = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_HOUR", now.minus(20, ChronoUnit.DAYS), now);
+            pack.candles1h = c1h;
             pack.tf1h = IndicatorsEngine.calculateStochastic533(c1h);
             pack.tf1hMfi = IndicatorsEngine.calculateMfiDivergenceV2(c1h, 14);
             pack.tf1hEma50 = IndicatorsEngine.calculateEma(c1h, 50);
@@ -114,6 +118,7 @@ public class AssetAnalyticTask implements Runnable {
 
             // 30 Минут (30m)
             List<Candle> c30m = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_30_MIN", now.minus(10, ChronoUnit.DAYS), now);
+            pack.candles30m = c30m;
             pack.tf30m = IndicatorsEngine.calculateStochastic533(c30m);
             pack.tf30mMfi = IndicatorsEngine.calculateMfiDivergenceV2(c30m, 14);
             pack.tf30mEma50 = IndicatorsEngine.calculateEma(c30m, 50);
@@ -123,6 +128,7 @@ public class AssetAnalyticTask implements Runnable {
 
             // 15 Минут (15m)
             List<Candle> c15m = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_15_MIN", now.minus(5, ChronoUnit.DAYS), now);
+            pack.candles15m = c15m;
             pack.tf15m = IndicatorsEngine.calculateStochastic533(c15m);
             pack.tf15mMfi = IndicatorsEngine.calculateMfiDivergenceV2(c15m, 14);
             pack.tf15mEma50 = IndicatorsEngine.calculateEma(c15m, 50);
@@ -132,6 +138,7 @@ public class AssetAnalyticTask implements Runnable {
 
             // 5 Минут (5m)
             List<Candle> c5m = client.fetchCandles(combatContractUid, "CANDLE_INTERVAL_5_MIN", now.minus(2, ChronoUnit.DAYS), now);
+            pack.candles5m = c5m;
             pack.tf5m = IndicatorsEngine.calculateStochastic533(c5m);
             pack.tf5mMfi = IndicatorsEngine.calculateMfiDivergenceV2(c5m, 14);
             pack.tf5mEma50 = IndicatorsEngine.calculateEma(c5m, 50);

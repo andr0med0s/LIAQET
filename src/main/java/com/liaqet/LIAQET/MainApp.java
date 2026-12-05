@@ -19,7 +19,7 @@ public class MainApp extends Application {
     private TextArea aiQuestionArea;
     private TextArea aiResponseArea;
     private ComboBox<String> tfGroupCombo;
-    private TextField tickerInput;
+    private final TextField tickerInput = new TextField("SBER");
     private Button favBtn;
 
     private ComboBox<String> aiModelCombo;
@@ -38,6 +38,7 @@ public class MainApp extends Application {
     private String selectedPriorityDirection = "AUTO"; // "AUTO", "LONG" или "SHORT"
     private javafx.animation.Timeline autoRefreshTimeline;
     private String lastAlertSignature = ""; // Защита от повторного писка на одном и том же сигнале
+    private ChartViewPane chartViewPane;
 
     @Override
     public void start(Stage primaryStage) {
@@ -50,15 +51,20 @@ public class MainApp extends Application {
         mainLayout.setStyle("-fx-background-color: #11141a;");
 
         // Инициализация кнопок управления
-        tickerInput = new TextField(controller.getCurrentlySelectedAsset().ticker());
         tfGroupCombo = new ComboBox<>();
+
+        tfGroupCombo.getItems().addAll("1 группа: неделя / день / 4ч", "2 группа: 4ч / 1ч / 30м", "3 группа: 30м / 15м / 5м");
+        tfGroupCombo.setValue("3 группа: 30м / 15м / 5м");
 
         // ВОЗВРАЩАЕМ КНОПКУ ОБНОВИТЬ ДАННЫЕ
         Button refreshBtn = new Button("Обновить данные");
         refreshBtn.setStyle("-fx-background-color: #238636; -fx-text-fill: #ffffff; -fx-font-weight: bold;"); // Зеленый стиль
 
-        Button searchBtn = new Button("Поиск тикера");
-        searchBtn.setStyle("-fx-background-color: #00a0ff; -fx-text-fill: #ffffff; -fx-font-weight: bold;");
+        Button searchBtn = new Button("🔍 Инструменты");
+        searchBtn.setStyle("-fx-background-color: #00a0ff; -fx-text-fill: #ffffff; -fx-font-weight: bold; -fx-cursor: hand;");
+        searchBtn.setOnAction(e -> InstrumentsWindowBuilder.openInstrumentsWindow(
+                controller, tickerInput, searchObservableList, favObservableList, favBtn, aiResponseArea
+        ));
 
         Button aiBtn = new Button("Робот-Аналитик");
         aiBtn.setStyle("-fx-background-color: #1f6feb; -fx-text-fill: #ffffff; -fx-font-weight: bold;");
@@ -121,8 +127,8 @@ public class MainApp extends Application {
 
 
         // Сборка верхней панели управления
-        HBox topBar = TerminalViewBuilder.buildTopBar(tickerInput, tfGroupCombo, refreshBtn, favBtn, aiBtn);
-        topBar.getChildren().add(4, searchBtn);
+        HBox topBar = TerminalViewBuilder.buildTopBar(tfGroupCombo, refreshBtn, aiBtn);
+        topBar.getChildren().add(2, searchBtn);
 
         topBar.getChildren().add(emaToggleBtn); // Добавляем переключатель EMA в верхний тулбар
 
@@ -189,22 +195,10 @@ public class MainApp extends Application {
         VBox centerLayout = new VBox(12);
         centerLayout.setPadding(new Insets(20));
 
-        HBox listsContainer = new HBox(15);
-        listsContainer.setPadding(new Insets(5, 0, 0, 0));
-        HBox.setHgrow(listsContainer, Priority.ALWAYS);
+        chartViewPane = new ChartViewPane(tfKey -> renderActiveChart());
+        chartViewPane.syncGroupButtons(tfGroupCombo.getValue());
 
-        VBox searchBox = new VBox(5);
-        Label searchListHeader = new Label("РЕЗУЛЬТАТЫ ПОИСКА (Клик для выбора)");
-        searchListHeader.setStyle("-fx-text-fill: #00a0ff; -fx-font-size: 11px; -fx-font-weight: bold;");
-        searchBox.getChildren().addAll(searchListHeader, searchListView);
-
-        VBox favBox = new VBox(5);
-        Label favListHeader = new Label("ИЗБРАННЫЕ ИНСТРУМЕНТЫ (Клик для выбора)");
-        favListHeader.setStyle("-fx-text-fill: #8b949e; -fx-font-size: 11px; -fx-font-weight: bold;");
-        favBox.getChildren().addAll(favListHeader, favListView);
-
-        listsContainer.getChildren().addAll(searchBox, favBox);
-        centerLayout.getChildren().addAll(assetNameLabel, tableHeader, tableGrid, listsContainer);
+        centerLayout.getChildren().addAll(assetNameLabel, tableHeader, tableGrid, chartViewPane);
 
         // Сборка правой панели (ИИ)
         VBox rightLayout = new VBox(10);
@@ -336,7 +330,10 @@ public class MainApp extends Application {
         mainLayout.setRight(rightLayout);
 
         // === ПРИВЯЗКА СЛУШАТЕЛЕЙ К КОНТРОЛЛЕРУ ===
-        tfGroupCombo.setOnAction(e -> refreshUiDisplay());
+        tfGroupCombo.setOnAction(e -> {
+            chartViewPane.syncGroupButtons(tfGroupCombo.getValue());
+            refreshUiDisplay();
+        });
 
         // ИСПРАВЛЕНО: Кнопка обновляет данные строго по текущему зафиксированному FIGI из контроллера
         refreshBtn.setOnAction(e -> {
@@ -344,34 +341,15 @@ public class MainApp extends Application {
             controller.handleRefreshAction(currentFigi, aiResponseArea);
         });
 
-        searchBtn.setOnAction(e -> controller.handleSearchAction(tickerInput.getText().trim(), searchObservableList, aiResponseArea));
-
-        tickerInput.setOnKeyPressed(event -> {
-            if (event.getCode() == javafx.scene.input.KeyCode.ENTER) {
-                controller.handleSearchAction(tickerInput.getText().trim(), searchObservableList, aiResponseArea);
-            }
-        });
-
         favBtn.setOnAction(e -> controller.handleFavToggleAction(favObservableList, favBtn));
 
         // Фикс вызова: передаем ровно три параметра, как требует KiraUiController
-        searchListView.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> {
-            if (newVal != null) {
-                controller.selectAssetForAnalysis(newVal, tickerInput, aiResponseArea);
-            }
-        });
-
-        favListView.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> {
-            if (newVal != null) {
-                controller.selectAssetForAnalysis(newVal, tickerInput, aiResponseArea);
-            }
-        });
         // КВАНТОВЫЙ ПЕРЕХВАТ: Явно вытаскиваем ссылку на ComboBox для лямбда-потока кнопки
         final ComboBox<String> finalAiModelCombo = this.aiModelCombo;
         aiBtn.setOnAction(e -> controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, finalAiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea));
 
         Scene scene = new Scene(mainLayout, 1180, 750);
-        primaryStage.setTitle("LIAQET Evolution Terminal v2.1 [JavaFX Edition]");
+        primaryStage.setTitle("LIAQET Evolution Terminal v2.2 [JavaFX Edition]");
         primaryStage.setScene(scene);
 
         // ДОБАВЛЕНО: Асинхронно опрашиваем LM Studio и выводим модели на экран терминала при запуске!
@@ -419,6 +397,7 @@ public class MainApp extends Application {
         }
 
         checkAndAlertStrongSignals(selectedGroup, lp);
+        renderActiveChart();
     }
 
     private void checkAndAlertStrongSignals(String selectedGroup, IndicatorPackage lp) {
@@ -532,6 +511,24 @@ public class MainApp extends Application {
     }
     public Label getAssetNameLabel() { return assetNameLabel; }
     public Button getFavBtn() { return favBtn; }
+
+    private void renderActiveChart() {
+        IndicatorPackage lp = controller.getLastCalculatedPackage();
+        if (lp == null || chartViewPane == null) return;
+
+        String tfKey = chartViewPane.getSelectedTfKey();
+        String ticker = (controller.getCurrentlySelectedAsset() != null)
+                ? controller.getCurrentlySelectedAsset().ticker()
+                : "";
+        chartViewPane.renderChart(
+                ticker,
+                tfKey,
+                lp.getCandlesForTimeframe(tfKey),
+                currentEmaPeriod,
+                lp.getLevelsForTimeframe(tfKey)
+        );
+    }
+
     public static void main(String[] args) {
         launch(args);
     }
