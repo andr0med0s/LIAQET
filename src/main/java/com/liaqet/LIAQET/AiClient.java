@@ -60,7 +60,21 @@ public class AiClient {
             String targetModel,
             String assetName,
             String groupName,
+            String priorityDirection,
+            ScreenSnapshot screen1,
+            ScreenSnapshot screen2,
+            ScreenSnapshot screen3,
+            String userQuestion
+    ) {
+        return sendCopilotRequest(targetModel, assetName, groupName, priorityDirection, 50, screen1, screen2, screen3, userQuestion);
+    }
+
+    public String sendCopilotRequest(
+            String targetModel,
+            String assetName,
+            String groupName,
             String priorityDirection, // "AUTO", "LONG" или "SHORT"
+            int activeEmaPeriod,      // 50 или 200
             ScreenSnapshot screen1,
             ScreenSnapshot screen2,
             ScreenSnapshot screen3,
@@ -80,20 +94,24 @@ public class AiClient {
                                 "- ЦЕЛЬ: возврат вниз к EMA50/200 или нижней границе канала (Low). Точка входа и цель обязаны отличаться!\n";
                 default ->
                         "ПРИОРИТЕТ ТРЕЙДЕРА: АВТО (НЕЙТРАЛЬНО). Выбери ОДНО логичное направление (LONG, SHORT или ОЖИДАНИЕ) и строй план строго под него.\n" +
-                                "- Логика Mean Reversion: в SHORT входим из верхней зоны канала (у High) с целью к EMA/Low и стопом выше High + ATR; в LONG входим из нижней зоны (у Low) с целью к EMA/High и стопом ниже Low - ATR. Никогда не ставь вход и цель на один и тот же уровень.\n";
+                                "- Логика Mean Reversion: в SHORT входим из верхней зоны канала (у High) с целью к EMA" + activeEmaPeriod + "/Low и стопом выше High + ATR; в LONG входим из нижней зоны (у Low) с целью к EMA" + activeEmaPeriod + "/High и стопом ниже Low - ATR. Никогда не ставь вход и цель на один и тот же уровень.\n";
             };
+
+            String emaDirective = "ОПОРНАЯ СКОЛЬЗЯЩАЯ ТРЕЙДЕРА: EMA" + activeEmaPeriod + " (используй её как главный ориентир тренда и цель возврата к среднему).\n";
 
             String systemPrompt =
                     "Ты — AI Copilot терминала ЛИАКЭТ. Твоя задача — дать сжатый экспертный разбор по системе 'Три экрана Элдера + Mean Reversion'.\n" +
                             directionDirective +
+                            emaDirective +
                             "Жесткие правила:\n" +
                             "1. НЕ переписывай входные таблицы и списки цифр из запроса — переходи сразу к аналитическим выводам.\n" +
                             "2. Пиши чистым текстом БЕЗ символов Markdown (никаких ###, **, *). Используй заглавные буквы для заголовков и дефисы для списков.\n" +
                             "3. Зоны осцилляторов: Stochastic или MFI > 80 — ПЕРЕКУПЛЕННОСТЬ, < 20 — ПЕРЕПРОДАННОСТЬ, 20..80 — нейтральная зона.\n" +
+                            "4. Трейдер использует EMA " + activeEmaPeriod + " как опорную скользящую среднюю — именно её рассматривай в первую очередь.\n" +
                             "Формат ответа (строго 3 коротких блока):\n" +
                             "1. ДИАГНОЗ РЫНКА (перегрев/перепроданность и позиция у уровней High/Low)\n" +
                             "2. КОНФЛИКТЫ И ПОДТВЕРЖДЕНИЯ (согласованность 3 экранов и риски против выбранного направления)\n" +
-                            "3. РЕЗЮМЕ И ПЛАН СДЕЛКИ (условие входа у нужного края канала, точный стоп по ATR и цель к EMA)";
+                            "3. РЕЗЮМЕ И ПЛАН СДЕЛКИ (условие входа у нужного края канала, точный стоп по ATR и цель к EMA " + activeEmaPeriod + ")";
 
             String marketContext = buildMarketSnapshotText(assetName, groupName, priorityDirection, screen1, screen2, screen3);
             String finalUserMessage = marketContext + "\n[ЗАПРОС ТРЕЙДЕРА]: " + userQuestion;

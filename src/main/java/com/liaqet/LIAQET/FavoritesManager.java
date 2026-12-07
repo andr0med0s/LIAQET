@@ -21,7 +21,7 @@ public class FavoritesManager {
     }
 
     /**
-     * Загружает список инструментов из файла JSON
+     * Загружает список инструментов из файла JSON с автоматической миграцией устаревших UID.
      */
     public void loadFavorites() {
         favoritesList.clear();
@@ -34,6 +34,8 @@ public class FavoritesManager {
         try {
             String content = new String(Files.readAllBytes(Paths.get(FILE_NAME)));
             JSONArray jsonArray = new JSONArray(content);
+            boolean migrated = false;
+
             for (int i = 0; i < jsonArray.length(); i++) {
                 JSONObject obj = jsonArray.getJSONObject(i);
                 String name = obj.optString("name", "Без названия");
@@ -42,13 +44,39 @@ public class FavoritesManager {
                 String type = obj.optString("type", "share");
                 String basicAsset = obj.optString("basicAsset", "");
 
-                // Авто-подхват базового актива для уже сохраненных в избранном фьючерсов (например, NRX6 -> NR, SOH7 -> SO)
+                // Авто-подхват базового актива для уже сохраненных в избранном фьючерсов
                 if (basicAsset.isEmpty() && ("future".equalsIgnoreCase(type) || "futures".equalsIgnoreCase(type)) && ticker.length() >= 2) {
                     basicAsset = ticker.substring(0, 2).toUpperCase();
                 }
 
+                // Миграция: если UID не является 36-символьным UUID (не содержит '-') и не FIGI (не BBG), резолвим через API
+                String normUid = normalizeId(uid);
+                if (!normUid.isEmpty() && !normUid.contains("-") && !normUid.startsWith("BBG")) {
+                    try {
+                        String token = ConfigLoader.getToken();
+                        if (token != null && !token.isEmpty()) {
+                            TInvestClient client = new TInvestClient(token);
+                            String resolved = client.resolveUidByTicker(ticker);
+                            if (!resolved.isEmpty()) {
+                                uid = normalizeId(resolved);
+                                obj.put("uid", uid);
+                                migrated = true;
+                                System.out.println("[Избранное] Миграция UID: " + ticker + " -> " + uid);
+                            }
+                        }
+                    } catch (Exception e) {
+                        System.err.println("[Избранное] Ошибка миграции UID для " + ticker + ": " + e.getMessage());
+                    }
+                }
+
                 favoritesList.add(new InstrumentItem(name, ticker, uid, type, basicAsset));
             }
+
+            if (migrated) {
+                saveFavorites();
+                System.out.println("[Избранное] Миграция завершена, обновлённый список сохранён.");
+            }
+
             System.out.println("[Избранное] Успешно загружено инструментов из кэша: " + favoritesList.size());
         } catch (Exception e) {
             System.err.println("[Избранное] Ошибка при чтении файла JSON: " + e.getMessage());
@@ -80,7 +108,12 @@ public class FavoritesManager {
         }
     }
 
+    private String normalizeId(String id) {
+        return (id == null) ? "" : id.trim().toUpperCase();
+    }
+
     public void add(InstrumentItem item) {
+        if (item == null || normalizeId(item.uid()).isEmpty()) return;
         if (!contains(item.uid())) {
             favoritesList.add(item);
             saveFavorites();
@@ -88,12 +121,15 @@ public class FavoritesManager {
     }
 
     public void remove(String uid) {
-        favoritesList.removeIf(item -> item.uid().equals(uid));
+        String norm = normalizeId(uid);
+        favoritesList.removeIf(item -> normalizeId(item.uid()).equals(norm));
         saveFavorites();
     }
 
     public boolean contains(String uid) {
-        return favoritesList.stream().anyMatch(item -> item.uid().equals(uid));
+        String norm = normalizeId(uid);
+        if (norm.isEmpty()) return false;
+        return favoritesList.stream().anyMatch(item -> normalizeId(item.uid()).equals(norm));
     }
 
     public List<InstrumentItem> getFavoritesList() {

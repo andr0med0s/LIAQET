@@ -174,14 +174,17 @@ public class IndicatorsEngine {
             }
         }
 
-        // Детекция Медвежьей Дивергенции
+        // Детекция Медвежьей Дивергенции (с окном поиска пика MFI [pivotIdx - 2 ... pivotIdx + 1])
         if (currentPivotHighIdx != -1 && prevPivotHighIdx != -1) {
+            double currPeakMfi = findLocalMfiExtreme(mfi, currentPivotHighIdx, mfiPeriod, size, true);
+            double prevPeakMfi = findLocalMfiExtreme(mfi, prevPivotHighIdx, mfiPeriod, size, true);
+
             if (candles.get(currentPivotHighIdx).high() > candles.get(prevPivotHighIdx).high() &&
-                    mfi[currentPivotHighIdx] < mfi[prevPivotHighIdx]) {
+                    currPeakMfi < prevPeakMfi) {
                 if (current - currentPivotHighIdx <= 8) {
                     divType = "BEARISH";
-                    prevMfi = mfi[prevPivotHighIdx];
-                    currMfi = mfi[currentPivotHighIdx];
+                    prevMfi = prevPeakMfi;
+                    currMfi = currPeakMfi;
                     prevPrice = candles.get(prevPivotHighIdx).high();
                     currPrice = candles.get(currentPivotHighIdx).high();
                     barsBetween = currentPivotHighIdx - prevPivotHighIdx;
@@ -217,14 +220,17 @@ public class IndicatorsEngine {
             }
         }
 
-        // Детекция Бычьей Дивергенции
+        // Детекция Бычьей Дивергенции (с окном поиска дна MFI [pivotIdx - 2 ... pivotIdx + 1])
         if (currentPivotLowIdx != -1 && prevPivotLowIdx != -1 && divType.equals("NONE")) {
+            double currTroughMfi = findLocalMfiExtreme(mfi, currentPivotLowIdx, mfiPeriod, size, false);
+            double prevTroughMfi = findLocalMfiExtreme(mfi, prevPivotLowIdx, mfiPeriod, size, false);
+
             if (candles.get(currentPivotLowIdx).low() < candles.get(prevPivotLowIdx).low() &&
-                    mfi[currentPivotLowIdx] > mfi[prevPivotLowIdx]) {
+                    currTroughMfi > prevTroughMfi) {
                 if (current - currentPivotLowIdx <= 8) {
                     divType = "BULLISH";
-                    prevMfi = mfi[prevPivotLowIdx];
-                    currMfi = mfi[currentPivotLowIdx];
+                    prevMfi = prevTroughMfi;
+                    currMfi = currTroughMfi;
                     prevPrice = candles.get(prevPivotLowIdx).low();
                     currPrice = candles.get(currentPivotLowIdx).low();
                     barsBetween = currentPivotLowIdx - prevPivotLowIdx;
@@ -236,6 +242,24 @@ public class IndicatorsEngine {
     }
 
     /**
+     * Ищет экстремум MFI в окне вокруг pivotIdx: для пика — максимум, для дна — минимум.
+     * Окно: [pivotIdx - 2 ... pivotIdx + 1], с защитой от выхода за границы массива.
+     */
+    private static double findLocalMfiExtreme(double[] mfi, int pivotIdx, int minIdx, int size, boolean findMax) {
+        int from = Math.max(minIdx, pivotIdx - 2);
+        int to = Math.min(size - 1, pivotIdx + 1);
+        double extreme = mfi[pivotIdx];
+        for (int k = from; k <= to; k++) {
+            if (findMax) {
+                if (mfi[k] > extreme) extreme = mfi[k];
+            } else {
+                if (mfi[k] < extreme) extreme = mfi[k];
+            }
+        }
+        return extreme;
+    }
+
+    /**
      * Квантовый агрегатор: собирает список дневных свечей в недельные.
      * Решает проблему отсутствия поддержки недельных интервалов в T-Invest API.
      */
@@ -243,28 +267,27 @@ public class IndicatorsEngine {
         List<Candle> weekCandles = new java.util.ArrayList<>();
         if (dayCandles == null || dayCandles.isEmpty()) return weekCandles;
 
-        java.util.Calendar cal = java.util.Calendar.getInstance();
+        java.time.ZoneId mskZone = java.time.ZoneId.of("Europe/Moscow");
+        java.time.temporal.WeekFields isoWeek = java.time.temporal.WeekFields.ISO;
+
         List<Candle> currentWeekGroup = new java.util.ArrayList<>();
-        int currentWeekOfYear = -1;
+        int currentWeekKey = -1;
 
         for (Candle day : dayCandles) {
-            // Извлекаем дату свечи
-            cal.setTime(java.util.Date.from(day.time()));
-            int week = cal.get(java.util.Calendar.WEEK_OF_YEAR);
-            int year = cal.get(java.util.Calendar.YEAR);
-            int weekKey = year * 100 + week; // Уникальный ключ недели
+            java.time.ZonedDateTime zdt = day.time().atZone(mskZone);
+            int week = zdt.get(isoWeek.weekOfWeekBasedYear());
+            int weekYear = zdt.get(isoWeek.weekBasedYear());
+            int weekKey = weekYear * 100 + week;
 
-            if (currentWeekOfYear != -1 && weekKey != currentWeekOfYear) {
-                // Неделя завершилась — собираем свечу
+            if (currentWeekKey != -1 && weekKey != currentWeekKey) {
                 weekCandles.add(combineCandlesToOne(currentWeekGroup));
                 currentWeekGroup.clear();
             }
 
-            currentWeekOfYear = weekKey;
+            currentWeekKey = weekKey;
             currentWeekGroup.add(day);
         }
 
-        // Не забываем собрать последнюю (текущую незавершённую) неделю
         if (!currentWeekGroup.isEmpty()) {
             weekCandles.add(combineCandlesToOne(currentWeekGroup));
         }

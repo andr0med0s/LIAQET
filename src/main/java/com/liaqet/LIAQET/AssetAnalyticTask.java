@@ -32,6 +32,13 @@ public class AssetAnalyticTask implements Runnable {
     @Override
     public void run() {
         String combatContractUid = targetAsset.uid();
+        if (combatContractUid == null || !combatContractUid.contains("-") || combatContractUid.length() != 36) {
+            String resolvedUid = client.resolveUidByTicker(targetAsset.ticker());
+            if (!resolvedUid.isEmpty()) {
+                combatContractUid = resolvedUid;
+                System.out.println("[AssetAnalyticTask] Восстановлен актуальный UID для " + targetAsset.ticker() + ": " + combatContractUid);
+            }
+        }
         Instant now = Instant.now();
 
         try {
@@ -150,6 +157,11 @@ public class AssetAnalyticTask implements Runnable {
             final int finalWeekCount = cWeek.size();
 
             Platform.runLater(() -> {
+                InstrumentItem current = mainApp.getController().getCurrentlySelectedAsset();
+                if (current != null && !current.uid().equals(targetAsset.uid())) {
+                    System.out.println("[AssetAnalyticTask] Отброшен устаревший поток для " + targetAsset.ticker());
+                    return;
+                }
                 mainApp.updateUiWithPackage(pack);
                 if (!silentMode) {
                     aiArea.setText("Данные успешно пересчитаны и загружены (склеено дневных свечей: " + finalDayCount + ", недельных: " + finalWeekCount + "). Выберите сценарий и задайте вопрос Копайлоту.");

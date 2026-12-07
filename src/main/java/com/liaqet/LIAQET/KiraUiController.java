@@ -125,6 +125,16 @@ public class KiraUiController {
     }
 
     /**
+     * Выбор конкретного фьючерса из списка доступных контрактов в скринере с сохранением метаданных сигнала.
+     */
+    public void selectAssetFromScreener(SignalPairRow row, InstrumentItem selectedFuture, TextField tickerInput, TextArea aiResponseArea) {
+        if (row == null) return;
+        InstrumentItem target = (selectedFuture != null) ? selectedFuture : row.toFutureInstrumentItem();
+        selectAssetForAnalysis(target, tickerInput, aiResponseArea);
+        this.activeScreenerSignal = row;
+    }
+
+    /**
      * Выбор базовой акции (спот) из окна скринера с сохранением метаданных сигнала Т-Инвестиций.
      */
     public void selectShareFromScreener(SignalPairRow row, TextField tickerInput, TextArea aiResponseArea) {
@@ -133,7 +143,15 @@ public class KiraUiController {
         this.activeScreenerSignal = row;
     }
 
-    public void handleAiAnalysis(Label assetNameLabel, ComboBox<String> tfGroupCombo, ComboBox<String> aiModelCombo, String priorityDirection, TextArea aiQuestionArea, TextArea aiResponseArea) {
+    public void handleAiAnalysis(
+            Label assetNameLabel,
+            ComboBox<String> tfGroupCombo,
+            ComboBox<String> aiModelCombo,
+            String priorityDirection,
+            int activeEmaPeriod,
+            TextArea aiQuestionArea,
+            TextArea aiResponseArea
+    ) {
 
         if (lastCalculatedPackage == null) {
             aiResponseArea.setText("Ошибка: Показатели рынка ещё не рассчитаны.");
@@ -142,12 +160,12 @@ public class KiraUiController {
 
         String selectedModel = aiModelCombo.getValue();
         if (selectedModel == null || selectedModel.isEmpty()) {
-            selectedModel = "ibm/granite-4.1-8b";
+            selectedModel = "granite-4.1-8b-i1";
         }
 
         String customQuestion = aiQuestionArea.getText().trim();
         if (customQuestion.isEmpty()) {
-            customQuestion = "Оцени согласованность трех экранов, положение цены относительно уровней High/Low и укажи риски входа.";
+            customQuestion = "Оцени согласованность трех экранов, положение цены относительно EMA " + activeEmaPeriod + " и уровней High/Low, укажи риски входа.";
         }
 
         final String finalQuestion = customQuestion;
@@ -156,7 +174,7 @@ public class KiraUiController {
         final String assetTitle = assetNameLabel.getText();
         final String activePriority = (priorityDirection == null || priorityDirection.isEmpty()) ? "AUTO" : priorityDirection;
 
-        aiResponseArea.setText("AI Copilot [Режим: " + activePriority + "] собирает срез по 3 экранам и ATR...\nСвязь с LM Studio установлена. Идет анализ...");
+        aiResponseArea.setText("AI Copilot [Режим: " + activePriority + " | EMA " + activeEmaPeriod + "] собирает срез по 3 экранам и ATR...\nСвязь с LM Studio установлена. Идет анализ...");
 
         Thread aiThread = new Thread(() -> {
             try {
@@ -185,15 +203,16 @@ public class KiraUiController {
                         assetTitle,
                         selectedGroup,
                         activePriority,
+                        activeEmaPeriod,
                         s1, s2, s3,
                         finalQuestion
                 );
 
                 java.time.format.DateTimeFormatter timeFormatter = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss");
                 String timestamp = java.time.LocalTime.now().format(timeFormatter);
-                String finalResponseText = String.format("[%s] AI COPILOT [%s] (%s):\n\n%s", timestamp, activePriority, selectedGroup, aiVerdict);
+                String finalResponseText = String.format("[%s] AI COPILOT [%s | EMA %d] (%s):\n\n%s", timestamp, activePriority, activeEmaPeriod, selectedGroup, aiVerdict);
 
-                appendToCopilotJournal(assetTitle, selectedGroup, activePriority, targetModel, finalQuestion, aiVerdict);
+                appendToCopilotJournal(assetTitle, selectedGroup, activePriority + " | EMA " + activeEmaPeriod, targetModel, finalQuestion, aiVerdict);
 
                 Platform.runLater(() -> aiResponseArea.setText(finalResponseText));
             } catch (Exception e) {
@@ -380,11 +399,15 @@ public class KiraUiController {
                 List<String> foundModels = aiClient.fetchAvailableModels();
                 Platform.runLater(() -> {
                     if (foundModels.isEmpty()) {
-                        aiModelCombo.getItems().add("hermes-3-llama-3.1-8b-lorablated (Дефолт)");
-                        aiModelCombo.setValue("hermes-3-llama-3.1-8b-lorablated (Дефолт)");
+                        aiModelCombo.getItems().add("granite-4.1-8b-i1 (Дефолт)");
+                        aiModelCombo.setValue("granite-4.1-8b-i1 (Дефолт)");
                     } else {
                         aiModelCombo.getItems().setAll(foundModels);
-                        aiModelCombo.setValue(foundModels.get(0));
+                        String defaultModel = foundModels.stream()
+                                .filter(m -> m.toLowerCase().contains("granite-4.1-8b"))
+                                .findFirst()
+                                .orElse(foundModels.get(0));
+                        aiModelCombo.setValue(defaultModel);
                     }
                 });
             } catch (Exception e) {

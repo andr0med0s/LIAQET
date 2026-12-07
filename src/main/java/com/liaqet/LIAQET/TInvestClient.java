@@ -215,6 +215,21 @@ public class TInvestClient {
         return results;
     }
 
+    /**
+     * Находит актуальный 36-символьный UID инструмента по его точному тикеру (например, NRZ6 или SBER).
+     */
+    public String resolveUidByTicker(String ticker) {
+        if (ticker == null || ticker.trim().isEmpty()) return "";
+        String cleanTicker = ticker.trim().toUpperCase();
+        List<InstrumentItem> found = searchInstruments(cleanTicker);
+        for (InstrumentItem item : found) {
+            if (cleanTicker.equalsIgnoreCase(item.ticker()) && item.uid() != null && item.uid().contains("-")) {
+                return item.uid();
+            }
+        }
+        return "";
+    }
+
     private InstrumentItem parseInstrumentFromJson(JSONObject asset) {
         String rawKind = asset.optString("instrumentKind", "UNKNOWN");
         String cleanType = rawKind.replace("INSTRUMENT_TYPE_", "")
@@ -260,7 +275,7 @@ public class TInvestClient {
 
             if (!stitchedDaily.isEmpty()) {
                 fetchStart = stitchedDaily.get(stitchedDaily.size() - 1).time();
-                System.out.println("[Кэш склейки] Загружено из cache/stitched_" + cleanAsset + ".json: " + stitchedDaily.size() + " свечей. Докачиваем хвост с " + fetchStart);
+                System.out.println("[Кэш склейки] Загружено из cache/stitched_" + sanitizeCacheKey(cleanAsset) + ".json: " + stitchedDaily.size() + " свечей. Докачиваем хвост с " + fetchStart);
             }
         }
 
@@ -397,10 +412,20 @@ public class TInvestClient {
         target.addAll(incoming);
     }
 
+    private String sanitizeCacheKey(String rawKey) {
+        if (rawKey == null || rawKey.isBlank()) return "UNKNOWN";
+        return rawKey.trim()
+                .toUpperCase()
+                .replaceAll("[\\\\/:*?\"<>|\\s]+", "_")
+                .replaceAll("_+", "_")
+                .replaceAll("^_|_$", "");
+    }
+
     private List<Candle> loadStitchedCache(String basicAsset) {
         List<Candle> list = new ArrayList<>();
+        String safeKey = sanitizeCacheKey(basicAsset);
         try {
-            java.nio.file.Path path = java.nio.file.Paths.get("cache", "stitched_" + basicAsset + ".json");
+            java.nio.file.Path path = java.nio.file.Paths.get("cache", "stitched_" + safeKey + ".json");
             if (!java.nio.file.Files.exists(path)) return list;
 
             String raw = java.nio.file.Files.readString(path, java.nio.charset.StandardCharsets.UTF_8);
@@ -417,12 +442,13 @@ public class TInvestClient {
                 ));
             }
         } catch (Exception e) {
-            System.err.println("[Кэш склейки] Не удалось прочитать кэш для " + basicAsset + ": " + e.getMessage());
+            System.err.println("[Кэш склейки] Не удалось прочитать кэш для " + safeKey + ": " + e.getMessage());
         }
         return list;
     }
 
     private void saveStitchedCache(String basicAsset, List<Candle> candles) {
+        String safeKey = sanitizeCacheKey(basicAsset);
         try {
             java.nio.file.Path dir = java.nio.file.Paths.get("cache");
             if (!java.nio.file.Files.exists(dir)) {
@@ -441,16 +467,17 @@ public class TInvestClient {
                 arr.put(o);
             }
 
-            java.nio.file.Path path = dir.resolve("stitched_" + basicAsset + ".json");
+            java.nio.file.Path path = dir.resolve("stitched_" + safeKey + ".json");
             java.nio.file.Files.writeString(path, arr.toString(), java.nio.charset.StandardCharsets.UTF_8);
             System.out.println("[Кэш склейки] Архив сохранён: " + path + " (" + candles.size() + " свечей)");
         } catch (Exception e) {
-            System.err.println("[Кэш склейки] Ошибка сохранения кэша для " + basicAsset + ": " + e.getMessage());
+            System.err.println("[Кэш склейки] Ошибка сохранения кэша для " + safeKey + ": " + e.getMessage());
         }
     }
 
     public void saveShareDayCache(String ticker, List<Candle> candles) {
         if (ticker == null || ticker.isEmpty() || candles == null || candles.isEmpty()) return;
+        String safeKey = sanitizeCacheKey(ticker);
         try {
             java.nio.file.Path dir = java.nio.file.Paths.get("cache");
             if (!java.nio.file.Files.exists(dir)) {
@@ -469,11 +496,11 @@ public class TInvestClient {
                 arr.put(o);
             }
 
-            java.nio.file.Path path = dir.resolve("share_" + ticker.trim().toUpperCase() + ".json");
+            java.nio.file.Path path = dir.resolve("share_" + safeKey + ".json");
             java.nio.file.Files.writeString(path, arr.toString(), java.nio.charset.StandardCharsets.UTF_8);
             System.out.println("[Кэш акций] Дневной архив сохранён: " + path + " (" + candles.size() + " свечей)");
         } catch (Exception e) {
-            System.err.println("[Кэш акций] Ошибка сохранения кэша для " + ticker + ": " + e.getMessage());
+            System.err.println("[Кэш акций] Ошибка сохранения кэша для " + safeKey + ": " + e.getMessage());
         }
     }
 
@@ -551,9 +578,9 @@ public class TInvestClient {
                 }
             }
 
-            // 3. Загружаем справочник фьючерсов и находим ближайший живой контракт (> 3 дней до экспирации) для каждого basicAssetPositionUid
+            // 3. Загружаем справочник фьючерсов и собираем ВСЕ живые контракты (> 3 дней до экспирации) для каждого basicAssetPositionUid
             record FutureContractMeta(String uid, String ticker, String name, String basicAsset, Instant expiration) {}
-            java.util.Map<String, FutureContractMeta> nearestFutureByPosUid = new java.util.HashMap<>();
+            java.util.Map<String, List<FutureContractMeta>> futuresListByPosUid = new java.util.HashMap<>();
 
             HttpRequest futuresHttpReq = HttpRequest.newBuilder()
                     .uri(URI.create(BASE_URL + "/tinkoff.public.invest.api.contract.v1.InstrumentsService/Futures"))
@@ -600,40 +627,54 @@ public class TInvestClient {
                                 exp
                         );
 
-                        FutureContractMeta existing = nearestFutureByPosUid.get(basicPosUid);
-                        if (existing == null || candidate.expiration().isBefore(existing.expiration())) {
-                            nearestFutureByPosUid.put(basicPosUid, candidate);
-                        }
+                        futuresListByPosUid
+                                .computeIfAbsent(basicPosUid, k -> new ArrayList<>())
+                                .add(candidate);
                     }
+                }
+
+                // Сортируем цепочку контрактов по возрастанию даты экспирации (ближайший первый)
+                for (List<FutureContractMeta> chain : futuresListByPosUid.values()) {
+                    chain.sort(Comparator.comparing(FutureContractMeta::expiration));
                 }
             }
 
-            // 4. Фильтруем сигналы (оставляем только акции, у которых есть ближайший фьючерс)
+            // 4. Фильтруем сигналы (оставляем только акции, у которых есть срочные контракты)
             java.util.Set<String> processedPairs = new java.util.HashSet<>();
             Instant now = Instant.now();
             Instant from60d = now.minus(60, java.time.temporal.ChronoUnit.DAYS);
             java.time.format.DateTimeFormatter dtFmt = java.time.format.DateTimeFormatter.ofPattern("dd.MM HH:mm")
+                    .withZone(java.time.ZoneId.systemDefault());
+            java.time.format.DateTimeFormatter expShortFmt = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yy")
                     .withZone(java.time.ZoneId.systemDefault());
 
             for (int i = 0; i < signalsArr.length(); i++) {
                 JSONObject sig = signalsArr.getJSONObject(i);
                 String instrUid = sig.optString("instrumentUid", "");
                 ShareMeta share = sharesByUid.get(instrUid);
-                if (share == null) continue; // Не акция TQBR или нет данных
+                if (share == null) continue;
 
-                FutureContractMeta future = nearestFutureByPosUid.get(share.positionUid());
-                if (future == null) continue; // У акции нет срочного контракта на Мосбирже — исключаем
+                List<FutureContractMeta> futureChain = futuresListByPosUid.get(share.positionUid());
+                if (futureChain == null || futureChain.isEmpty()) continue;
+
+                FutureContractMeta nearestFuture = futureChain.get(0);
 
                 String rawDir = sig.optString("direction", "");
                 String dir = rawDir.contains("BUY") ? "BUY" : (rawDir.contains("SELL") ? "SELL" : "");
                 if (dir.isEmpty()) continue;
 
-                // Дедупликация по связке (тикер фьючерса + направление), чтобы не дёргать свечи по 5 раз на одну бумагу
-                String pairKey = future.ticker() + "_" + dir;
+                String pairKey = nearestFuture.ticker() + "_" + dir;
                 if (!processedPairs.add(pairKey)) continue;
 
-                // 5. Загружаем дневные свечи фьючерса и считаем Stochastic(5,3,3) + канал 20 баров
-                List<Candle> dayCandles = fetchCandles(future.uid(), "CANDLE_INTERVAL_DAY", from60d, now);
+                // Формируем список всех доступных фьючерсов в виде InstrumentItem с датой экспирации в названии
+                List<InstrumentItem> allAvailableItems = new ArrayList<>();
+                for (FutureContractMeta fc : futureChain) {
+                    String labelName = fc.name() + " [эксп. " + expShortFmt.format(fc.expiration()) + "]";
+                    allAvailableItems.add(new InstrumentItem(labelName, fc.ticker(), fc.uid(), "future", fc.basicAsset()));
+                }
+
+                // 5. Загружаем дневные свечи ближайшего фьючерса и считаем Stochastic(5,3,3) + канал 20 баров
+                List<Candle> dayCandles = fetchCandles(nearestFuture.uid(), "CANDLE_INTERVAL_DAY", from60d, now);
                 StochasticResult stoch1D = IndicatorsEngine.calculateStochastic533(dayCandles);
                 PriceLevelsResult levels1D = IndicatorsEngine.calculatePriceLevels(dayCandles, 20);
 
@@ -653,17 +694,17 @@ public class TInvestClient {
                         parseQuotation(sig.optJSONObject("targetPrice")),
                         parseQuotation(sig.optJSONObject("stoploss")),
                         createDtFormatted,
-                        future.ticker(),
-                        future.name(),
-                        future.uid(),
-                        future.basicAsset(),
-                        future.expiration(),
+                        nearestFuture.ticker(),
+                        nearestFuture.name(),
+                        nearestFuture.uid(),
+                        nearestFuture.basicAsset(),
+                        nearestFuture.expiration(),
+                        allAvailableItems,
                         stoch1D.k(),
                         stoch1D.d(),
                         levels1D.positionInChannelPercent(),
                         levels1D.currentPrice()
                 ));
-                // Лёгкая пауза, чтобы не упереться в rate-limit MarketDataService
                 Thread.sleep(45);
             }
 

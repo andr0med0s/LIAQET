@@ -272,29 +272,29 @@ public class MainApp extends Application {
         Button btnCheckSetup = new Button("Проверка сетапа");
         btnCheckSetup.setStyle(chipStyle);
         btnCheckSetup.setOnAction(e -> {
-            aiQuestionArea.setText("Оцени согласованность трех экранов. Есть ли сейчас перекос от EMA 50/200 и подтверждение по MFI для входа в Mean Reversion?");
-            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea);
+            aiQuestionArea.setText("Оцени согласованность трех экранов. Есть ли сейчас перекос от EMA " + currentEmaPeriod + " и подтверждение по MFI для входа в Mean Reversion?");
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, currentEmaPeriod, aiQuestionArea, aiResponseArea);
         });
 
         Button btnFindRisks = new Button("Поиск противоречий");
         btnFindRisks.setStyle(chipStyle);
         btnFindRisks.setOnAction(e -> {
             aiQuestionArea.setText("Найди слабые места и противоречия между старшим трендом (Экран 1) и рабочим сигналом (Экран 2). Что может пойти не так?");
-            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea);
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, currentEmaPeriod, aiQuestionArea, aiResponseArea);
         });
 
         Button btnTradePlan = new Button("Уровни и план сделки");
         btnTradePlan.setStyle(chipStyle);
         btnTradePlan.setOnAction(e -> {
-            aiQuestionArea.setText("Опираясь на уровни High/Low канала, EMA и ATR, сформулируй триггер для входа, логичный стоп за экстремум и цель возврата к среднему.");
-            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea);
+            aiQuestionArea.setText("Опираясь на уровни High/Low канала, EMA " + currentEmaPeriod + " и ATR, сформулируй триггер для входа, логичный стоп за экстремум и цель возврата к среднему.");
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, currentEmaPeriod, aiQuestionArea, aiResponseArea);
         });
 
         Button btnPositionReview = new Button("Оценка позиции");
         btnPositionReview.setStyle(chipStyle);
         btnPositionReview.setOnAction(e -> {
             aiQuestionArea.setText("Я уже в позиции по текущему сигналу. Оцени, не исчерпан ли импульс по Стохастику и пора ли переносить стоп в безубыток.");
-            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea);
+            controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, aiModelCombo, selectedPriorityDirection, currentEmaPeriod, aiQuestionArea, aiResponseArea);
         });
 
         Button btnCherryExport = new Button("📋 В Cherry Studio");
@@ -346,7 +346,7 @@ public class MainApp extends Application {
         // Фикс вызова: передаем ровно три параметра, как требует KiraUiController
         // КВАНТОВЫЙ ПЕРЕХВАТ: Явно вытаскиваем ссылку на ComboBox для лямбда-потока кнопки
         final ComboBox<String> finalAiModelCombo = this.aiModelCombo;
-        aiBtn.setOnAction(e -> controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, finalAiModelCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea));
+        aiBtn.setOnAction(e -> controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, finalAiModelCombo, selectedPriorityDirection, currentEmaPeriod, aiQuestionArea, aiResponseArea));
 
         Scene scene = new Scene(mainLayout, 1180, 750);
         primaryStage.setTitle("LIAQET Evolution Terminal v2.2 [JavaFX Edition]");
@@ -511,6 +511,7 @@ public class MainApp extends Application {
     }
     public Label getAssetNameLabel() { return assetNameLabel; }
     public Button getFavBtn() { return favBtn; }
+    public KiraUiController getController() { return controller; }
 
     private void renderActiveChart() {
         IndicatorPackage lp = controller.getLastCalculatedPackage();

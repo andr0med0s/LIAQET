@@ -198,7 +198,7 @@ public class SignalsWindowBuilder {
                 calThread.start();
             });
 
-            // Двойной клик на строку -> выбор: загрузить фьючерс или базовую акцию на споте
+            // Двойной клик на строку -> выбор: загрузить выбранный фьючерс или базовую акцию на споте
             table.setOnMouseClicked(event -> {
                 if (event.getClickCount() == 2) {
                     SignalPairRow row = table.getSelectionModel().getSelectedItem();
@@ -207,13 +207,27 @@ public class SignalsWindowBuilder {
                         choiceDialog.initOwner(stage);
                         choiceDialog.setTitle("Выбор контура исполнения");
                         choiceDialog.setHeaderText("Сигнал Т-Инвестиций: " + row.shareName() + " [" + row.direction() + "]");
-                        choiceDialog.setContentText(
-                                "Куда загрузить инструмент для расчёта 3 экранов и калибровки?\n\n" +
-                                "• Фьючерс: " + row.futureTicker() + " (" + row.futureName() + ")\n" +
+
+                        ComboBox<InstrumentItem> futuresCombo = new ComboBox<>();
+                        if (row.availableFutures() != null && !row.availableFutures().isEmpty()) {
+                            futuresCombo.getItems().setAll(row.availableFutures());
+                        } else {
+                            futuresCombo.getItems().add(row.toFutureInstrumentItem());
+                        }
+                        futuresCombo.getSelectionModel().selectFirst();
+                        futuresCombo.setMaxWidth(Double.MAX_VALUE);
+
+                        Label descLabel = new Label(
+                                "Выберите срочный контракт для расчёта или откройте базовую акцию на споте:\n" +
                                 "• Спот (акция): " + row.shareTicker() + " (" + row.shareName() + ")"
                         );
+                        descLabel.setWrapText(true);
 
-                        ButtonType btnFuture = new ButtonType("Фьючерс (" + row.futureTicker() + ")");
+                        VBox dialogContent = new VBox(10, descLabel, new Label("Доступные фьючерсы (по дате экспирации):"), futuresCombo);
+                        dialogContent.setPadding(new Insets(10, 0, 0, 0));
+                        choiceDialog.getDialogPane().setContent(dialogContent);
+
+                        ButtonType btnFuture = new ButtonType("Загрузить фьючерс");
                         ButtonType btnShare = new ButtonType("Акция / Спот (" + row.shareTicker() + ")");
                         ButtonType btnCancel = new ButtonType("Отмена", ButtonBar.ButtonData.CANCEL_CLOSE);
 
@@ -221,9 +235,10 @@ public class SignalsWindowBuilder {
 
                         choiceDialog.showAndWait().ifPresent(selected -> {
                             if (selected == btnFuture) {
-                                controller.selectAssetFromScreener(row, tickerInput, aiResponseArea);
+                                InstrumentItem chosenFuture = futuresCombo.getValue();
+                                controller.selectAssetFromScreener(row, chosenFuture, tickerInput, aiResponseArea);
                                 aiResponseArea.setText(
-                                        "📡 [Скринер -> Фьючерс] Выбран контракт " + row.futureTicker() + " (" + row.futureName() + ")" +
+                                        "📡 [Скринер -> Фьючерс] Выбран контракт " + chosenFuture.ticker() + " (" + chosenFuture.name() + ")" +
                                                 "\nСигнал по акции " + row.shareTicker() + ": " + row.direction() +
                                                 " | Вероятность: " + row.probability() + "% | Стратегия: " + row.strategyName() +
                                                 "\nStoch 1D: " + String.format("%.1f / %.1f", row.stochK1D(), row.stochD1D()) +

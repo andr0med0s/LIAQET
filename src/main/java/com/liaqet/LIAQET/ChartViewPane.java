@@ -128,6 +128,12 @@ public class ChartViewPane extends VBox {
         chartTitleLabel.setText(String.format("ГРАФИК: %s [%s] | EMA %d + Канал 20", ticker, tfKey, emaPeriod));
 
         if (candles == null || candles.isEmpty()) {
+            String clearCmd = "if (window.updateLiaqetChart) { window.updateLiaqetChart([], [], 0, 0, " + emaPeriod + ", false); }";
+            if (pageLoaded) {
+                webEngine.executeScript(clearCmd);
+            } else {
+                pendingJsCall = clearCmd;
+            }
             return;
         }
 
@@ -183,8 +189,18 @@ public class ChartViewPane extends VBox {
     }
 
     private String buildHtmlTemplate() {
-        URL localJsUrl = getClass().getResource("/js/lightweight-charts.standalone.production.js");
-        String localFallbackUri = (localJsUrl != null) ? localJsUrl.toExternalForm() : "";
+        String inlineJs = "";
+        try (java.io.InputStream is = getClass().getResourceAsStream("/js/lightweight-charts.standalone.production.js")) {
+            if (is != null) {
+                inlineJs = new String(is.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            }
+        } catch (Exception e) {
+            System.err.println("[ChartViewPane] Не удалось прочитать локальный JS: " + e.getMessage());
+        }
+
+        String cdnFallbackTag = inlineJs.isEmpty()
+                ? "<script src=\"https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js\"></script>"
+                : "";
 
         return """
             <!DOCTYPE html>
@@ -205,13 +221,14 @@ public class ChartViewPane extends VBox {
                         padding: 20px; display: none;
                     }
                 </style>
+                %s
+                <script>%s</script>
             </head>
             <body>
                 <div id="chart-container"></div>
-                <div id="fallback-msg">Ошибка инициализации графика. Проверьте доступ к unpkg.com или наличие v4.2.3 в resources/js/lightweight-charts.standalone.production.js</div>
+                <div id="fallback-msg">Ошибка инициализации графика. Проверьте файл src/main/resources/js/lightweight-charts.standalone.production.js</div>
 
                 <script>
-                    var LOCAL_JS = "%s";
                     var chart = null;
                     var candleSeries = null;
                     var emaSeries = null;
@@ -228,7 +245,7 @@ public class ChartViewPane extends VBox {
 
                     function initChartEngine() {
                         if (typeof LightweightCharts === 'undefined') {
-                            showError('Библиотека LightweightCharts не загружена (ни CDN, ни локальный файл).');
+                            showError('Библиотека LightweightCharts не найдена (проверьте размер файла lightweight-charts.standalone.production.js в resources/js/).');
                             return;
                         }
 
@@ -258,19 +275,34 @@ public class ChartViewPane extends VBox {
                                 }
                             });
 
-                            candleSeries = chart.addCandlestickSeries({
-                                upColor: '#00ff96',
-                                downColor: '#ff5858',
-                                borderVisible: false,
-                                wickUpColor: '#00ff96',
-                                wickDownColor: '#ff5858'
-                            });
-
-                            emaSeries = chart.addLineSeries({
-                                color: '#58a6ff',
-                                lineWidth: 2,
-                                priceLineVisible: false
-                            });
+                            // Поддержка и v4 (addCandlestickSeries), и v5 (addSeries)
+                            if (typeof chart.addCandlestickSeries === 'function') {
+                                candleSeries = chart.addCandlestickSeries({
+                                    upColor: '#00ff96',
+                                    downColor: '#ff5858',
+                                    borderVisible: false,
+                                    wickUpColor: '#00ff96',
+                                    wickDownColor: '#ff5858'
+                                });
+                                emaSeries = chart.addLineSeries({
+                                    color: '#58a6ff',
+                                    lineWidth: 2,
+                                    priceLineVisible: false
+                                });
+                            } else {
+                                candleSeries = chart.addSeries(LightweightCharts.CandlestickSeries, {
+                                    upColor: '#00ff96',
+                                    downColor: '#ff5858',
+                                    borderVisible: false,
+                                    wickUpColor: '#00ff96',
+                                    wickDownColor: '#ff5858'
+                                });
+                                emaSeries = chart.addSeries(LightweightCharts.LineSeries, {
+                                    color: '#58a6ff',
+                                    lineWidth: 2,
+                                    priceLineVisible: false
+                                });
+                            }
 
                             var resizeTimer = null;
                             window.addEventListener('resize', function() {
@@ -300,7 +332,6 @@ public class ChartViewPane extends VBox {
                             return;
                         }
 
-                        // Авто-определение знаков после запятой (для газа 3.587 ставим 3 знака, для акций 2 знака)
                         var lastPrice = (candles && candles.length > 0) ? candles[candles.length - 1].close : 100;
                         var prec = lastPrice < 10 ? 4 : (lastPrice < 100 ? 3 : 2);
                         var minMove = Math.pow(10, -prec);
@@ -346,29 +377,10 @@ public class ChartViewPane extends VBox {
                         }
                     };
 
-                    function loadFallbackLocal() {
-                        if (!LOCAL_JS) {
-                            initChartEngine();
-                            return;
-                        }
-                        var s = document.createElement('script');
-                        s.src = LOCAL_JS;
-                        s.onload = initChartEngine;
-                        s.onerror = initChartEngine;
-                        document.head.appendChild(s);
-                    }
-
-                    var cdnScript = document.createElement('script');
-                    cdnScript.src = 'https://unpkg.com';
-                    cdnScript.onload = function() {
-                        if (typeof LightweightCharts !== 'undefined') initChartEngine();
-                        else loadFallbackLocal();
-                    };
-                    cdnScript.onerror = loadFallbackLocal;
-                    document.head.appendChild(cdnScript);
+                    window.addEventListener('DOMContentLoaded', initChartEngine);
                 </script>
             </body>
             </html>
-            """.formatted(localFallbackUri);
+            """.formatted(cdnFallbackTag, inlineJs);
     }
 }
