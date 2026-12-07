@@ -349,7 +349,7 @@ public class MainApp extends Application {
         aiBtn.setOnAction(e -> controller.handleAiAnalysis(assetNameLabel, tfGroupCombo, finalAiModelCombo, selectedPriorityDirection, currentEmaPeriod, aiQuestionArea, aiResponseArea));
 
         Scene scene = new Scene(mainLayout, 1180, 750);
-        primaryStage.setTitle("LIAQET Evolution Terminal v2.2 [JavaFX Edition]");
+        primaryStage.setTitle("LIAQET Evolution Terminal v2.3 [JavaFX Edition]");
         primaryStage.setScene(scene);
 
         // ДОБАВЛЕНО: Асинхронно опрашиваем LM Studio и выводим модели на экран терминала при запуске!
