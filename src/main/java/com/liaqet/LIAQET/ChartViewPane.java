@@ -128,7 +128,7 @@ public class ChartViewPane extends VBox {
         chartTitleLabel.setText(String.format("ГРАФИК: %s [%s] | EMA %d + Канал 20", ticker, tfKey, emaPeriod));
 
         if (candles == null || candles.isEmpty()) {
-            String clearCmd = "if (window.updateLiaqetChart) { window.updateLiaqetChart([], [], 0, 0, " + emaPeriod + ", false); }";
+            String clearCmd = "if (window.updateLiaqetChart) { window.updateLiaqetChart([], [], [], 0, 0, " + emaPeriod + ", false); }";
             if (pageLoaded) {
                 webEngine.executeScript(clearCmd);
             } else {
@@ -168,13 +168,35 @@ public class ChartViewPane extends VBox {
         lastRenderedTicker = ticker;
         lastRenderedTf = tfKey;
 
+        long firstVisibleTime = candles.get(startIdx).time().getEpochSecond();
+        List<IndicatorsEngine.MfiMarker> allMarkers = IndicatorsEngine.calculateMfiDivergenceHistory(candles, 14);
+        JSONArray markersJson = new JSONArray();
+
+        for (IndicatorsEngine.MfiMarker m : allMarkers) {
+            if (m.timeEpochSec() < firstVisibleTime) continue;
+
+            JSONObject mObj = new JSONObject();
+            mObj.put("time", m.timeEpochSec());
+            mObj.put("position", m.isBullish() ? "belowBar" : "aboveBar");
+            mObj.put("shape", m.isBullish() ? "arrowUp" : "arrowDown");
+            mObj.put("size", m.isConfirmed() ? 2 : 1);
+
+            String color = m.isBullish()
+                    ? (m.isConfirmed() ? "#00ff96" : "rgba(0, 255, 150, 0.42)")
+                    : (m.isConfirmed() ? "#ff5858" : "rgba(255, 88, 88, 0.42)");
+            mObj.put("color", color);
+            mObj.put("text", String.format("MFI %.0f", m.mfiValue()));
+            markersJson.put(mObj);
+        }
+
         double highLevel = (levels != null && !levels.isError()) ? levels.periodHigh() : 0.0;
         double lowLevel = (levels != null && !levels.isError()) ? levels.periodLow() : 0.0;
 
         String jsCommand = String.format(
-                "if (window.updateLiaqetChart) { window.updateLiaqetChart(%s, %s, %s, %s, %d, %b); }",
+                "if (window.updateLiaqetChart) { window.updateLiaqetChart(%s, %s, %s, %s, %s, %d, %b); }",
                 candlesJson.toString(),
                 emaJson.toString(),
+                markersJson.toString(),
                 Double.toString(highLevel),
                 Double.toString(lowLevel),
                 emaPeriod,
@@ -326,9 +348,9 @@ public class ChartViewPane extends VBox {
                         }
                     }
 
-                    window.updateLiaqetChart = function(candles, emaData, highLvl, lowLvl, emaPeriod, resetScale) {
+                    window.updateLiaqetChart = function(candles, emaData, markersData, highLvl, lowLvl, emaPeriod, resetScale) {
                         if (!chart || !candleSeries) {
-                            bufferedArgs = [candles, emaData, highLvl, lowLvl, emaPeriod, resetScale];
+                            bufferedArgs = [candles, emaData, markersData, highLvl, lowLvl, emaPeriod, resetScale];
                             return;
                         }
 
@@ -346,6 +368,9 @@ public class ChartViewPane extends VBox {
 
                         candleSeries.setData(candles);
                         emaSeries.setData(emaData);
+                        if (typeof candleSeries.setMarkers === 'function') {
+                            candleSeries.setMarkers(markersData || []);
+                        }
 
                         if (highPriceLine) { candleSeries.removePriceLine(highPriceLine); highPriceLine = null; }
                         if (lowPriceLine) { candleSeries.removePriceLine(lowPriceLine); lowPriceLine = null; }

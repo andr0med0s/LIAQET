@@ -1,6 +1,9 @@
 package com.liaqet.LIAQET;
 
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 
 public class IndicatorsEngine {
 
@@ -257,6 +260,134 @@ public class IndicatorsEngine {
             }
         }
         return extreme;
+    }
+
+    public record MfiMarker(
+            long timeEpochSec,
+            boolean isBullish,
+            boolean isConfirmed,
+            double mfiValue
+    ) {}
+
+    /**
+     * Возвращает массив сглаженного %K Stochastic(5,3,3) по всем свечам для проверки исторических пивотов.
+     */
+    public static double[] calculateStochasticKSeries(List<Candle> candles) {
+        if (candles == null) return new double[0];
+        int size = candles.size();
+        double[] smoothK = new double[size];
+        Arrays.fill(smoothK, Double.NaN);
+        if (size < 9) return smoothK;
+
+        double[] fastK = new double[size];
+        for (int i = 4; i < size; i++) {
+            double maxH = candles.get(i).high();
+            double minL = candles.get(i).low();
+            for (int j = i - 4; j <= i; j++) {
+                if (candles.get(j).high() > maxH) maxH = candles.get(j).high();
+                if (candles.get(j).low() < minL) minL = candles.get(j).low();
+            }
+            fastK[i] = (maxH - minL == 0) ? 50.0 : ((candles.get(i).close() - minL) / (maxH - minL)) * 100.0;
+        }
+
+        for (int i = 6; i < size; i++) {
+            smoothK[i] = (fastK[i] + fastK[i - 1] + fastK[i - 2]) / 3.0;
+        }
+        return smoothK;
+    }
+
+    /**
+     * Рассчитывает список всех исторических дивергенций MFI v2 по переданному ряду свечей
+     * для отрисовки маркеров на графике Lightweight Charts.
+     */
+    public static List<MfiMarker> calculateMfiDivergenceHistory(List<Candle> candles, int mfiPeriod) {
+        List<MfiMarker> markers = new ArrayList<>();
+        if (candles == null || candles.size() < mfiPeriod + 12) {
+            return markers;
+        }
+
+        int size = candles.size();
+        int leftRight = 5;
+        double[] typicalPrices = new double[size];
+        double[] moneyFlow = new double[size];
+        double[] mfi = new double[size];
+
+        for (int i = 0; i < size; i++) {
+            typicalPrices[i] = (candles.get(i).high() + candles.get(i).low() + candles.get(i).close()) / 3.0;
+            moneyFlow[i] = typicalPrices[i] * candles.get(i).volume();
+        }
+
+        for (int i = mfiPeriod; i < size; i++) {
+            double posFlow = 0, negFlow = 0;
+            for (int j = i - mfiPeriod + 1; j <= i; j++) {
+                if (typicalPrices[j] > typicalPrices[j - 1]) posFlow += moneyFlow[j];
+                else if (typicalPrices[j] < typicalPrices[j - 1]) negFlow += moneyFlow[j];
+            }
+            mfi[i] = (negFlow == 0) ? 100.0 : 100.0 - (100.0 / (1.0 + (posFlow / negFlow)));
+        }
+
+        double[] stochK = calculateStochasticKSeries(candles);
+
+        int prevHighIdx = -1;
+        int prevLowIdx = -1;
+
+        for (int i = mfiPeriod + leftRight; i <= size - 1 - leftRight; i++) {
+            // Проверка на Pivot High
+            boolean isHigh = true;
+            for (int j = 1; j <= leftRight; j++) {
+                if (candles.get(i).high() < candles.get(i - j).high() || candles.get(i).high() < candles.get(i + j).high()) {
+                    isHigh = false;
+                    break;
+                }
+            }
+            if (isHigh) {
+                if (prevHighIdx != -1) {
+                    double currPeakMfi = findLocalMfiExtreme(mfi, i, mfiPeriod, size, true);
+                    double prevPeakMfi = findLocalMfiExtreme(mfi, prevHighIdx, mfiPeriod, size, true);
+                    if (candles.get(i).high() > candles.get(prevHighIdx).high() && currPeakMfi < prevPeakMfi) {
+                        boolean confirmed = hasStochConfirmation(stochK, i, true);
+                        markers.add(new MfiMarker(candles.get(i).time().getEpochSecond(), false, confirmed, currPeakMfi));
+                    }
+                }
+                prevHighIdx = i;
+            }
+
+            // Проверка на Pivot Low
+            boolean isLow = true;
+            for (int j = 1; j <= leftRight; j++) {
+                if (candles.get(i).low() > candles.get(i - j).low() || candles.get(i).low() > candles.get(i + j).low()) {
+                    isLow = false;
+                    break;
+                }
+            }
+            if (isLow) {
+                if (prevLowIdx != -1) {
+                    double currTroughMfi = findLocalMfiExtreme(mfi, i, mfiPeriod, size, false);
+                    double prevTroughMfi = findLocalMfiExtreme(mfi, prevLowIdx, mfiPeriod, size, false);
+                    if (candles.get(i).low() < candles.get(prevLowIdx).low() && currTroughMfi > prevTroughMfi) {
+                        boolean confirmed = hasStochConfirmation(stochK, i, false);
+                        markers.add(new MfiMarker(candles.get(i).time().getEpochSecond(), true, confirmed, currTroughMfi));
+                    }
+                }
+                prevLowIdx = i;
+            }
+        }
+
+        markers.sort(Comparator.comparingLong(MfiMarker::timeEpochSec));
+        return markers;
+    }
+
+    private static boolean hasStochConfirmation(double[] stochK, int pivotIdx, boolean checkOverbought) {
+        if (stochK.length == 0) return false;
+        int from = Math.max(0, pivotIdx - 1);
+        int to = Math.min(stochK.length - 1, pivotIdx + 3);
+        for (int k = from; k <= to; k++) {
+            double val = stochK[k];
+            if (Double.isNaN(val)) continue;
+            if (checkOverbought && val >= 75.0) return true;
+            if (!checkOverbought && val <= 25.0) return true;
+        }
+        return false;
     }
 
     /**
