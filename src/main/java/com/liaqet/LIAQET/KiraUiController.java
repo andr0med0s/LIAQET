@@ -89,6 +89,63 @@ public class KiraUiController {
         searchThread.start();
     }
 
+    public void handleBudgetFuturesSearch(double budgetRub, boolean reserve30Percent, ObservableList<InstrumentItem> searchObservableList, TextArea aiResponseArea) {
+        if (budgetRub <= 0) {
+            aiResponseArea.setText("Предупреждение: Укажите корректную сумму бюджета в рублях (> 0).");
+            return;
+        }
+        double effectiveCap = reserve30Percent ? budgetRub * 0.70 : budgetRub;
+        aiResponseArea.setText(String.format("Подбор фьючерсов SPBFUT под депозит %.0f ₽ (лимит ГО: %.0f ₽)...", budgetRub, effectiveCap));
+
+        Thread thread = new Thread(() -> {
+            try {
+                TInvestClient client = new TInvestClient(ConfigLoader.getToken());
+                List<InstrumentItem> found = client.findFuturesByBudget(budgetRub, reserve30Percent);
+
+                Platform.runLater(() -> {
+                    searchObservableList.setAll(found);
+                    if (found.isEmpty()) {
+                        aiResponseArea.setText(String.format("Подбор завершён: Живых фьючерсов с ГО <= %.0f ₽ не найдено.", effectiveCap));
+                    } else {
+                        aiResponseArea.setText(String.format("Найдено фьючерсов по бюджету: %d (отсортированы по росту ГО).\nКликните по строке в списке слева для загрузки.", found.size()));
+                    }
+                });
+            } catch (Exception e) {
+                Platform.runLater(() -> aiResponseArea.setText("Ошибка подбора фьючерсов: " + e.getMessage()));
+            }
+        });
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    public void handleBudgetSharesSearch(double budgetRub, ObservableList<InstrumentItem> searchObservableList, TextArea aiResponseArea) {
+        if (budgetRub <= 0) {
+            aiResponseArea.setText("Предупреждение: Укажите корректную сумму бюджета в рублях (> 0).");
+            return;
+        }
+        aiResponseArea.setText(String.format("Подбор акций TQBR со стоимостью лота <= %.0f ₽...", budgetRub));
+
+        Thread thread = new Thread(() -> {
+            try {
+                TInvestClient client = new TInvestClient(ConfigLoader.getToken());
+                List<InstrumentItem> found = client.findSharesByBudget(budgetRub);
+
+                Platform.runLater(() -> {
+                    searchObservableList.setAll(found);
+                    if (found.isEmpty()) {
+                        aiResponseArea.setText(String.format("Подбор завершён: Рублёвых акций с лотом <= %.0f ₽ не найдено.", budgetRub));
+                    } else {
+                        aiResponseArea.setText(String.format("Найдено акций по бюджету: %d (от дешёвых лотов к дорогим).\nКликните по строке в списке слева для загрузки.", found.size()));
+                    }
+                });
+            } catch (Exception e) {
+                Platform.runLater(() -> aiResponseArea.setText("Ошибка подбора акций: " + e.getMessage()));
+            }
+        });
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     public void handleFavToggleAction(ObservableList<InstrumentItem> favObservableList, Button favBtn) {
         if (currentlySelectedAsset == null) return;
 

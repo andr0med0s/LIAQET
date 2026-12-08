@@ -725,4 +725,185 @@ public class TInvestClient {
         }
         return resultRows;
     }
+
+    /**
+     * Подбор живых срочных фьючерсов (SPBFUT), у которых макс. ГО (лонг/шорт) укладывается в бюджет.
+     * Отсеивает вечные контракты (*F) и фьючерсы с экспирацией ближе 4 дней.
+     */
+    public List<InstrumentItem> findFuturesByBudget(double budgetRub, boolean reserve30Percent) {
+        List<InstrumentItem> results = new ArrayList<>();
+        if (budgetRub <= 0) return results;
+
+        double maxAllowedMargin = reserve30Percent ? budgetRub * 0.70 : budgetRub;
+        Instant minSafeExpiration = Instant.now().plus(4, java.time.temporal.ChronoUnit.DAYS);
+        java.time.format.DateTimeFormatter expFmt = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yy")
+                .withZone(java.time.ZoneId.systemDefault());
+
+        try {
+            JSONObject reqBody = new JSONObject();
+            reqBody.put("instrumentStatus", "INSTRUMENT_STATUS_BASE");
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/tinkoff.public.invest.api.contract.v1.InstrumentsService/Futures"))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString(reqBody.toString()))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                System.err.println("[Подбор фьючерсов] Ошибка API: " + response.statusCode());
+                return results;
+            }
+
+            JSONArray arr = new JSONObject(response.body()).optJSONArray("instruments");
+            if (arr == null) return results;
+
+            record FutureBudgetCandidate(InstrumentItem item, double sortMargin) {}
+            List<FutureBudgetCandidate> candidates = new ArrayList<>();
+
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject f = arr.getJSONObject(i);
+                String classCode = f.optString("classCode", "").toUpperCase().trim();
+                boolean tradeAvailable = f.optBoolean("apiTradeAvailableFlag", false);
+                String ticker = f.optString("ticker", "").toUpperCase().trim();
+                String expStr = f.optString("expirationDate", "");
+
+                if (!"SPBFUT".equals(classCode) || !tradeAvailable || ticker.endsWith("F") || expStr.isEmpty()) {
+                    continue;
+                }
+
+                Instant exp = Instant.parse(expStr);
+                if (!exp.isAfter(minSafeExpiration)) {
+                    continue;
+                }
+
+                double goBuy = parseQuotation(f.optJSONObject("initialMarginOnBuy"));
+                double goSell = parseQuotation(f.optJSONObject("initialMarginOnSell"));
+                double maxGo = Math.max(goBuy, goSell);
+
+                if (maxGo > 0 && maxGo <= maxAllowedMargin) {
+                    String basicAsset = f.optString("basicAsset", "").trim();
+                    if (basicAsset.isEmpty() && ticker.length() >= 2) {
+                        basicAsset = ticker.substring(0, 2);
+                    }
+                    String extra = String.format("ГО: %.0f руб. | эксп. %s", maxGo, expFmt.format(exp));
+                    InstrumentItem item = new InstrumentItem(
+                            f.optString("name", ticker),
+                            ticker,
+                            f.optString("uid", ""),
+                            "future",
+                            basicAsset,
+                            extra
+                    );
+                    candidates.add(new FutureBudgetCandidate(item, maxGo));
+                }
+            }
+
+            candidates.sort(Comparator.comparingDouble(FutureBudgetCandidate::sortMargin));
+            for (FutureBudgetCandidate c : candidates) {
+                results.add(c.item());
+            }
+        } catch (Exception e) {
+            System.err.println("[Подбор фьючерсов] Сбой: " + e.getMessage());
+        }
+        return results;
+    }
+
+    /**
+     * Подбор рублевых акций (TQBR), стоимость 1 лота которых не превышает заданный бюджет.
+     */
+    public List<InstrumentItem> findSharesByBudget(double budgetRub) {
+        List<InstrumentItem> results = new ArrayList<>();
+        if (budgetRub <= 0) return results;
+
+        try {
+            JSONObject reqBody = new JSONObject();
+            reqBody.put("instrumentStatus", "INSTRUMENT_STATUS_BASE");
+
+            HttpRequest sharesReq = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/tinkoff.public.invest.api.contract.v1.InstrumentsService/Shares"))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString(reqBody.toString()))
+                    .build();
+
+            HttpResponse<String> sharesResp = httpClient.send(sharesReq, HttpResponse.BodyHandlers.ofString());
+            if (sharesResp.statusCode() != 200) {
+                System.err.println("[Подбор акций] Ошибка Shares: " + sharesResp.statusCode());
+                return results;
+            }
+
+            JSONArray arr = new JSONObject(sharesResp.body()).optJSONArray("instruments");
+            if (arr == null) return results;
+
+            record ShareMeta(String uid, String ticker, String name, int lot) {}
+            java.util.Map<String, ShareMeta> validShares = new java.util.HashMap<>();
+            JSONArray uidsJson = new JSONArray();
+
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject s = arr.getJSONObject(i);
+                String classCode = s.optString("classCode", "").toUpperCase().trim();
+                String currency = s.optString("currency", "").toLowerCase().trim();
+                boolean tradeAvailable = s.optBoolean("apiTradeAvailableFlag", false);
+                String uid = s.optString("uid", "");
+                int lot = s.optInt("lot", 1);
+
+                if ("TQBR".equals(classCode) && "rub".equals(currency) && tradeAvailable && !uid.isEmpty() && lot > 0) {
+                    validShares.put(uid, new ShareMeta(uid, s.optString("ticker", "—"), s.optString("name", "Акция"), lot));
+                    uidsJson.put(uid);
+                }
+            }
+
+            if (uidsJson.isEmpty()) return results;
+
+            JSONObject pricesReqBody = new JSONObject();
+            pricesReqBody.put("instrumentId", uidsJson);
+            pricesReqBody.put("lastPriceType", "LAST_PRICE_EXCHANGE");
+
+            HttpRequest pricesReq = HttpRequest.newBuilder()
+                    .uri(URI.create(BASE_URL + "/tinkoff.public.invest.api.contract.v1.MarketDataService/GetLastPrices"))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + token)
+                    .POST(HttpRequest.BodyPublishers.ofString(pricesReqBody.toString()))
+                    .build();
+
+            HttpResponse<String> pricesResp = httpClient.send(pricesReq, HttpResponse.BodyHandlers.ofString());
+            if (pricesResp.statusCode() != 200) {
+                System.err.println("[Подбор акций] Ошибка GetLastPrices: " + pricesResp.statusCode());
+                return results;
+            }
+
+            JSONArray pricesArr = new JSONObject(pricesResp.body()).optJSONArray("lastPrices");
+            if (pricesArr == null) return results;
+
+            record ShareBudgetCandidate(InstrumentItem item, double lotCost) {}
+            List<ShareBudgetCandidate> candidates = new ArrayList<>();
+
+            for (int i = 0; i < pricesArr.length(); i++) {
+                JSONObject p = pricesArr.getJSONObject(i);
+                String uid = p.optString("instrumentUid", "");
+                ShareMeta meta = validShares.get(uid);
+                if (meta == null) continue;
+
+                double price = parseQuotation(p.optJSONObject("price"));
+                if (price <= 0) continue;
+
+                double lotCost = price * meta.lot();
+                if (lotCost <= budgetRub) {
+                    String extra = String.format("Лот %d шт: %.2f руб.", meta.lot(), lotCost);
+                    InstrumentItem item = new InstrumentItem(meta.name(), meta.ticker(), meta.uid(), "share", "", extra);
+                    candidates.add(new ShareBudgetCandidate(item, lotCost));
+                }
+            }
+
+            candidates.sort(Comparator.comparingDouble(ShareBudgetCandidate::lotCost));
+            for (ShareBudgetCandidate c : candidates) {
+                results.add(c.item());
+            }
+        } catch (Exception e) {
+            System.err.println("[Подбор акций] Сбой: " + e.getMessage());
+        }
+        return results;
+    }
 }
