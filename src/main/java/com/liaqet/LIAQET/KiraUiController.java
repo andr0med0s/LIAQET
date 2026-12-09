@@ -239,21 +239,10 @@ public class KiraUiController {
                 AiClient aiClient = new AiClient(exactApiUrl);
                 IndicatorPackage lp = lastCalculatedPackage;
 
-                AiClient.ScreenSnapshot s1, s2, s3;
-
-                if (selectedGroup.contains("1 группа")) {
-                    s1 = new AiClient.ScreenSnapshot("Неделя (1W)", lp.tfWeek, lp.tfWeekMfi, lp.tfWeekEma50, lp.tfWeekEma200, lp.tfWeekLevels, lp.tfWeekAtr);
-                    s2 = new AiClient.ScreenSnapshot("День (1D)", lp.tfDay, lp.tfDayMfi, lp.tfDayEma50, lp.tfDayEma200, lp.tfDayLevels, lp.tfDayAtr);
-                    s3 = new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr);
-                } else if (selectedGroup.contains("2 группа")) {
-                    s1 = new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr);
-                    s2 = new AiClient.ScreenSnapshot("1 Час (1H)", lp.tf1h, lp.tf1hMfi, lp.tf1hEma50, lp.tf1hEma200, lp.tf1hLevels, lp.tf1hAtr);
-                    s3 = new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr);
-                } else {
-                    s1 = new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr);
-                    s2 = new AiClient.ScreenSnapshot("15 Мин (15M)", lp.tf15m, lp.tf15mMfi, lp.tf15mEma50, lp.tf15mEma200, lp.tf15mLevels, lp.tf15mAtr);
-                    s3 = new AiClient.ScreenSnapshot("5 Мин (5M)", lp.tf5m, lp.tf5mMfi, lp.tf5mEma50, lp.tf5mEma200, lp.tf5mLevels, lp.tf5mAtr);
-                }
+                AiClient.ScreenSnapshot[] screens = buildScreensForGroup(lp, selectedGroup);
+                SignalEngine.GridSetupDiagnosis diagnosis = SignalEngine.classifyGridSetup(
+                        screens[0], screens[1], screens[2], selectedGroup, activeEmaPeriod
+                );
 
                 String aiVerdict = aiClient.sendCopilotRequest(
                         targetModel,
@@ -261,7 +250,8 @@ public class KiraUiController {
                         selectedGroup,
                         activePriority,
                         activeEmaPeriod,
-                        s1, s2, s3,
+                        diagnosis,
+                        screens[0], screens[1], screens[2],
                         finalQuestion
                 );
 
@@ -307,7 +297,7 @@ public class KiraUiController {
     /**
      * Формирует полный промпт и срез 3 экранов и копирует их в системный буфер обмена для вставки в Cherry Studio.
      */
-    public void copySnapshotForCherryStudio(Label assetNameLabel, ComboBox<String> tfGroupCombo, String priorityDirection, TextArea aiQuestionArea, TextArea aiResponseArea) {
+    public void copySnapshotForCherryStudio(Label assetNameLabel, ComboBox<String> tfGroupCombo, String priorityDirection, int activeEmaPeriod, TextArea aiQuestionArea, TextArea aiResponseArea) {
         if (lastCalculatedPackage == null) {
             aiResponseArea.setText("Ошибка: Сначала обновите данные по инструменту, чтобы собрать срез.");
             return;
@@ -320,21 +310,13 @@ public class KiraUiController {
             customQuestion = "Проведи глубокий разбор сетапа по Трем экранам Элдера и Mean Reversion, проверь новостной фон по активу через веб-поиск и предложи план сделки со стопом по ATR.";
         }
         IndicatorPackage lp = lastCalculatedPackage;
-        AiClient.ScreenSnapshot s1, s2, s3;
-        if (selectedGroup.contains("1 группа")) {
-            s1 = new AiClient.ScreenSnapshot("Неделя (1W)", lp.tfWeek, lp.tfWeekMfi, lp.tfWeekEma50, lp.tfWeekEma200, lp.tfWeekLevels, lp.tfWeekAtr);
-            s2 = new AiClient.ScreenSnapshot("День (1D)", lp.tfDay, lp.tfDayMfi, lp.tfDayEma50, lp.tfDayEma200, lp.tfDayLevels, lp.tfDayAtr);
-            s3 = new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr);
-        } else if (selectedGroup.contains("2 группа")) {
-            s1 = new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr);
-            s2 = new AiClient.ScreenSnapshot("1 Час (1H)", lp.tf1h, lp.tf1hMfi, lp.tf1hEma50, lp.tf1hEma200, lp.tf1hLevels, lp.tf1hAtr);
-            s3 = new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr);
-        } else {
-            s1 = new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr);
-            s2 = new AiClient.ScreenSnapshot("15 Мин (15M)", lp.tf15m, lp.tf15mMfi, lp.tf15mEma50, lp.tf15mEma200, lp.tf15mLevels, lp.tf15mAtr);
-            s3 = new AiClient.ScreenSnapshot("5 Мин (5M)", lp.tf5m, lp.tf5mMfi, lp.tf5mEma50, lp.tf5mEma200, lp.tf5mLevels, lp.tf5mAtr);
-        }
-        String snapshotText = AiClient.buildMarketSnapshotText(assetTitle, selectedGroup, activePriority, s1, s2, s3);
+        AiClient.ScreenSnapshot[] screens = buildScreensForGroup(lp, selectedGroup);
+        SignalEngine.GridSetupDiagnosis diagnosis = SignalEngine.classifyGridSetup(
+                screens[0], screens[1], screens[2], selectedGroup, activeEmaPeriod
+        );
+        String snapshotText = AiClient.buildMarketSnapshotText(
+                assetTitle, selectedGroup, activePriority, diagnosis, screens[0], screens[1], screens[2]
+        );
         String cherryExportPayload =
                 "Ты — старший аналитик и риск-менеджер (режим рассуждений + веб-поиск). " +
                         "Ниже актуальный технический срез из терминала ЛИАКЭТ по системе 'Три экрана Элдера + Mean Reversion'.\n" +
@@ -365,6 +347,7 @@ public class KiraUiController {
                     : mainApp.getAssetNameLabel().getText();
             String dateTime = java.time.LocalDateTime.now()
                     .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+            int emaPeriod = mainApp.getCurrentEmaPeriod();
             AiClient.ScreenSnapshot w = new AiClient.ScreenSnapshot("Неделя (1W)", lp.tfWeek, lp.tfWeekMfi, lp.tfWeekEma50, lp.tfWeekEma200, lp.tfWeekLevels, lp.tfWeekAtr);
             AiClient.ScreenSnapshot d = new AiClient.ScreenSnapshot("День (1D)", lp.tfDay, lp.tfDayMfi, lp.tfDayEma50, lp.tfDayEma200, lp.tfDayLevels, lp.tfDayAtr);
             AiClient.ScreenSnapshot h4 = new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr);
@@ -372,19 +355,23 @@ public class KiraUiController {
             AiClient.ScreenSnapshot m30 = new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr);
             AiClient.ScreenSnapshot m15 = new AiClient.ScreenSnapshot("15 Мин (15M)", lp.tf15m, lp.tf15mMfi, lp.tf15mEma50, lp.tf15mEma200, lp.tf15mLevels, lp.tf15mAtr);
             AiClient.ScreenSnapshot m5 = new AiClient.ScreenSnapshot("5 Мин (5M)", lp.tf5m, lp.tf5mMfi, lp.tf5mEma50, lp.tf5mEma200, lp.tf5mLevels, lp.tf5mAtr);
+            SignalEngine.GridSetupDiagnosis diag1 = SignalEngine.classifyGridSetup(w, d, h4, "1 группа (1W/1D/4H)", emaPeriod);
+            SignalEngine.GridSetupDiagnosis diag2 = SignalEngine.classifyGridSetup(h4, h1, m30, "2 группа (4H/1H/30M)", emaPeriod);
+            SignalEngine.GridSetupDiagnosis diag3 = SignalEngine.classifyGridSetup(m30, m15, m5, "3 группа (30M/15M/5M)", emaPeriod);
             String mdContent = String.format(
                     "# Актуальный срез рынка LIAQET\n" +
                             "- Инструмент: %s\n" +
-                            "- Время обновления: %s\n\n" +
+                            "- Время обновления: %s\n" +
+                            "- Опорная скользящая: EMA %d\n\n" +
                             "%s" +
                             "## 1. Инвестиционная сетка (1W / 1D / 4H)\n%s\n" +
                             "## 2. Среднесрочная сетка (4H / 1H / 30M)\n%s\n" +
                             "## 3. Скальперская сетка (30M / 15M / 5M)\n%s\n",
-                    assetTitle, dateTime,
+                    assetTitle, dateTime, emaPeriod,
                     formatScreenerSignalBlock(),
-                    AiClient.buildMarketSnapshotText(assetTitle, "1 группа (1W/1D/4H)", "AUTO", w, d, h4),
-                    AiClient.buildMarketSnapshotText(assetTitle, "2 группа (4H/1H/30M)", "AUTO", h4, h1, m30),
-                    AiClient.buildMarketSnapshotText(assetTitle, "3 группа (30M/15M/5M)", "AUTO", m30, m15, m5)
+                    AiClient.buildMarketSnapshotText(assetTitle, "1 группа (1W/1D/4H)", "AUTO", diag1, w, d, h4),
+                    AiClient.buildMarketSnapshotText(assetTitle, "2 группа (4H/1H/30M)", "AUTO", diag2, h4, h1, m30),
+                    AiClient.buildMarketSnapshotText(assetTitle, "3 группа (30M/15M/5M)", "AUTO", diag3, m30, m15, m5)
             );
             java.nio.file.Files.writeString(
                     java.nio.file.Paths.get("latest_market_snapshot.md"),
@@ -476,5 +463,27 @@ public class KiraUiController {
         });
         loadThread.setDaemon(true);
         loadThread.start();
+    }
+
+    public AiClient.ScreenSnapshot[] buildScreensForGroup(IndicatorPackage lp, String groupName) {
+        if (groupName != null && groupName.contains("1 группа")) {
+            return new AiClient.ScreenSnapshot[]{
+                    new AiClient.ScreenSnapshot("Неделя (1W)", lp.tfWeek, lp.tfWeekMfi, lp.tfWeekEma50, lp.tfWeekEma200, lp.tfWeekLevels, lp.tfWeekAtr),
+                    new AiClient.ScreenSnapshot("День (1D)", lp.tfDay, lp.tfDayMfi, lp.tfDayEma50, lp.tfDayEma200, lp.tfDayLevels, lp.tfDayAtr),
+                    new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr)
+            };
+        } else if (groupName != null && groupName.contains("2 группа")) {
+            return new AiClient.ScreenSnapshot[]{
+                    new AiClient.ScreenSnapshot("4 Часа (4H)", lp.tf4h, lp.tf4hMfi, lp.tf4hEma50, lp.tf4hEma200, lp.tf4hLevels, lp.tf4hAtr),
+                    new AiClient.ScreenSnapshot("1 Час (1H)", lp.tf1h, lp.tf1hMfi, lp.tf1hEma50, lp.tf1hEma200, lp.tf1hLevels, lp.tf1hAtr),
+                    new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr)
+            };
+        } else {
+            return new AiClient.ScreenSnapshot[]{
+                    new AiClient.ScreenSnapshot("30 Мин (30M)", lp.tf30m, lp.tf30mMfi, lp.tf30mEma50, lp.tf30mEma200, lp.tf30mLevels, lp.tf30mAtr),
+                    new AiClient.ScreenSnapshot("15 Мин (15M)", lp.tf15m, lp.tf15mMfi, lp.tf15mEma50, lp.tf15mEma200, lp.tf15mLevels, lp.tf15mAtr),
+                    new AiClient.ScreenSnapshot("5 Мин (5M)", lp.tf5m, lp.tf5mMfi, lp.tf5mEma50, lp.tf5mEma200, lp.tf5mLevels, lp.tf5mAtr)
+            };
+        }
     }
 }

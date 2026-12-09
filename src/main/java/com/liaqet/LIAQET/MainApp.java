@@ -122,6 +122,7 @@ public class MainApp extends Application {
                 emaToggleBtn.setStyle("-fx-background-color: #1f5326; -fx-text-fill: #9effa6; -fx-font-weight: bold;");
             }
             // Мгновенно перерисовываем таблицу с новым периодом скользящей средней без лагов!
+            controller.exportSnapshotToMarkdownFile();
             refreshUiDisplay();
         });
 
@@ -300,7 +301,7 @@ public class MainApp extends Application {
         Button btnCherryExport = new Button("📋 В Cherry Studio");
         btnCherryExport.setStyle("-fx-background-color: #162436; -fx-text-fill: #58a6ff; -fx-border-color: #1f6feb; -fx-border-radius: 4; -fx-background-radius: 4; -fx-font-size: 11px; -fx-font-weight: bold; -fx-cursor: hand;");
         btnCherryExport.setOnAction(e -> {
-            controller.copySnapshotForCherryStudio(assetNameLabel, tfGroupCombo, selectedPriorityDirection, aiQuestionArea, aiResponseArea);
+            controller.copySnapshotForCherryStudio(assetNameLabel, tfGroupCombo, selectedPriorityDirection, currentEmaPeriod, aiQuestionArea, aiResponseArea);
         });
 
         quickPromptsPane.getChildren().addAll(btnCheckSetup, btnFindRisks, btnTradePlan, btnPositionReview, btnCherryExport);
@@ -395,6 +396,16 @@ public class MainApp extends Application {
             renderGridRow(2, "15 Мин (15m)", lp.tf15m, lp.getEmaForTimeframe("15M", currentEmaPeriod), lp.tf15mMfi);
             renderGridRow(3, "5 Мин (5m)  ", lp.tf5m, lp.getEmaForTimeframe("5M", currentEmaPeriod), lp.tf5mMfi);
         }
+
+        // Обновляем заголовок с диагнозом аппаратного детектора 12 стратегий
+        AiClient.ScreenSnapshot[] screens = controller.buildScreensForGroup(lp, selectedGroup);
+        SignalEngine.GridSetupDiagnosis diagnosis = SignalEngine.classifyGridSetup(
+                screens[0], screens[1], screens[2], selectedGroup, currentEmaPeriod
+        );
+        String dirBadge = "NEUTRAL".equals(diagnosis.direction()) ? "" : " [" + diagnosis.direction() + "]";
+        tableHeader.setText(String.format("РЕЖИМ: %s%s — %s | EMA %d",
+                diagnosis.baseMode(), dirBadge, diagnosis.strategyTitle(), currentEmaPeriod));
+        tableHeader.setStyle("-fx-text-fill: " + diagnosis.badgeColor() + "; -fx-font-size: 13px; -fx-font-weight: bold;");
 
         checkAndAlertStrongSignals(selectedGroup, lp);
         renderActiveChart();
@@ -512,6 +523,7 @@ public class MainApp extends Application {
     public Label getAssetNameLabel() { return assetNameLabel; }
     public Button getFavBtn() { return favBtn; }
     public KiraUiController getController() { return controller; }
+    public int getCurrentEmaPeriod() { return currentEmaPeriod; }
 
     private void renderActiveChart() {
         IndicatorPackage lp = controller.getLastCalculatedPackage();

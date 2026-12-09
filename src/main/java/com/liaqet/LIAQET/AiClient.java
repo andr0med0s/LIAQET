@@ -44,12 +44,33 @@ public class AiClient {
             ScreenSnapshot screen2,
             ScreenSnapshot screen3
     ) {
+        return buildMarketSnapshotText(assetName, groupName, priorityDirection, null, screen1, screen2, screen3);
+    }
+
+    /**
+     * Формирует единый структурированный срез рынка с детектором режима (для Cherry Studio / LM Studio).
+     */
+    public static String buildMarketSnapshotText(
+            String assetName,
+            String groupName,
+            String priorityDirection,
+            SignalEngine.GridSetupDiagnosis diagnosis,
+            ScreenSnapshot screen1,
+            ScreenSnapshot screen2,
+            ScreenSnapshot screen3
+    ) {
+        String detectorLine = (diagnosis != null)
+                ? "Аппаратный детектор режима: " + diagnosis.toSnapshotTag() + "\n"
+                : "";
+
         return String.format(
-                "ИНСТРУМЕНТ: %s | СЕТКА: %s | ПРИОРИТЕТ: %s\n\n" +
+                "ИНСТРУМЕНТ: %s | СЕТКА: %s | ПРИОРИТЕТ: %s\n" +
+                        "%s" +
                         "=== ЭКРАН 1 (Старший — %s) ===\n%s\n" +
                         "=== ЭКРАН 2 (Рабочий — %s) ===\n%s\n" +
                         "=== ЭКРАН 3 (Младший — %s) ===\n%s\n",
                 assetName, groupName, priorityDirection,
+                detectorLine,
                 screen1.tfName(), formatScreenData(screen1),
                 screen2.tfName(), formatScreenData(screen2),
                 screen3.tfName(), formatScreenData(screen3)
@@ -66,7 +87,7 @@ public class AiClient {
             ScreenSnapshot screen3,
             String userQuestion
     ) {
-        return sendCopilotRequest(targetModel, assetName, groupName, priorityDirection, 50, screen1, screen2, screen3, userQuestion);
+        return sendCopilotRequest(targetModel, assetName, groupName, priorityDirection, 50, null, screen1, screen2, screen3, userQuestion);
     }
 
     public String sendCopilotRequest(
@@ -75,6 +96,21 @@ public class AiClient {
             String groupName,
             String priorityDirection, // "AUTO", "LONG" или "SHORT"
             int activeEmaPeriod,      // 50 или 200
+            ScreenSnapshot screen1,
+            ScreenSnapshot screen2,
+            ScreenSnapshot screen3,
+            String userQuestion
+    ) {
+        return sendCopilotRequest(targetModel, assetName, groupName, priorityDirection, activeEmaPeriod, null, screen1, screen2, screen3, userQuestion);
+    }
+
+    public String sendCopilotRequest(
+            String targetModel,
+            String assetName,
+            String groupName,
+            String priorityDirection, // "AUTO", "LONG" или "SHORT"
+            int activeEmaPeriod,      // 50 или 200
+            SignalEngine.GridSetupDiagnosis diagnosis,
             ScreenSnapshot screen1,
             ScreenSnapshot screen2,
             ScreenSnapshot screen3,
@@ -98,11 +134,15 @@ public class AiClient {
             };
 
             String emaDirective = "ОПОРНАЯ СКОЛЬЗЯЩАЯ ТРЕЙДЕРА: EMA" + activeEmaPeriod + " (используй её как главный ориентир тренда и цель возврата к среднему).\n";
+            String detectorDirective = (diagnosis != null)
+                    ? "АППАРАТНЫЙ ДЕТЕКТОР СЕТКИ (Слой 1): " + diagnosis.toSnapshotTag() + ". Опирайся на этот рыночный режим при оценке входа.\n"
+                    : "";
 
             String systemPrompt =
-                    "Ты — AI Copilot терминала ЛИАКЭТ. Твоя задача — дать сжатый экспертный разбор по системе 'Три экрана Элдера + Mean Reversion'.\n" +
+                    "Ты — AI Copilot терминала ЛИАКЭТ. Твоя задача — дать сжатый экспертный разбор по системе 'Три экрана Элдера + 12 стратегий'.\n" +
                             directionDirective +
                             emaDirective +
+                            detectorDirective +
                             "Жесткие правила:\n" +
                             "1. НЕ переписывай входные таблицы и списки цифр из запроса — переходи сразу к аналитическим выводам.\n" +
                             "2. Пиши чистым текстом БЕЗ символов Markdown (никаких ###, **, *). Используй заглавные буквы для заголовков и дефисы для списков.\n" +
@@ -113,7 +153,7 @@ public class AiClient {
                             "2. КОНФЛИКТЫ И ПОДТВЕРЖДЕНИЯ (согласованность 3 экранов и риски против выбранного направления)\n" +
                             "3. РЕЗЮМЕ И ПЛАН СДЕЛКИ (условие входа у нужного края канала, точный стоп по ATR и цель к EMA " + activeEmaPeriod + ")";
 
-            String marketContext = buildMarketSnapshotText(assetName, groupName, priorityDirection, screen1, screen2, screen3);
+            String marketContext = buildMarketSnapshotText(assetName, groupName, priorityDirection, diagnosis, screen1, screen2, screen3);
             String finalUserMessage = marketContext + "\n[ЗАПРОС ТРЕЙДЕРА]: " + userQuestion;
 
             JSONObject requestBody = new JSONObject();
